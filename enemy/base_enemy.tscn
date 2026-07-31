@@ -25,3 +25,5 @@ offset_bottom = 27.0
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.3, 0)
 billboard = 1
 texture = SubResource("ViewportTexture_gdqht")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=2047626455]
