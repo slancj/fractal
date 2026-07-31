@@ -20,7 +20,7 @@ shape = SubResource("CapsuleShape3D_f3sb7")
 
 [node name="Camera3D" type="Camera3D" parent="." unique_id=1368199176]
 transform = Transform3D(1, 0, 0, 0, 0.9396926, 0.34202012, 0, -0.34202012, 0.9396926, 0, 0.5, 0)
-fov = 90.0
+fov = 80.0
 
 [node name="AttackHitbox" type="Area3D" parent="." unique_id=1934916761]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -1.5)

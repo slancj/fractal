@@ -2,7 +2,8 @@
 
 [ext_resource type="Script" uid="uid://1h8lf0wbnor4" path="res://enemy/enemy.gd" id="1_rgntv"]
 
-[sub_resource type="BoxShape3D" id="BoxShape3D_giq5b"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_2mvqj"]
+height = 1.0
 
 [sub_resource type="ViewportTexture" id="ViewportTexture_gdqht"]
 viewport_path = NodePath("SubViewport")
@@ -12,7 +13,7 @@ script = ExtResource("1_rgntv")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=515542297]
 transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0)
-shape = SubResource("BoxShape3D_giq5b")
+shape = SubResource("CapsuleShape3D_2mvqj")
 
 [node name="SubViewport" type="SubViewport" parent="." unique_id=1850074050]
 size = Vector2i(200, 25)

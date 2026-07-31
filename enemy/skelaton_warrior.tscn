@@ -17,7 +17,7 @@ transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0
 
 [node name="HealthBarSprite" parent="." index="3" unique_id=214802150]
 texture = SubResource("ViewportTexture_876mj")
-
+z
 [node name="AnimationPlayer" parent="." index="4" unique_id=2047626455]
 root_node = NodePath("../Skeleton_Warrior")
 libraries/Rig_Medium_General = ExtResource("3_miioj")

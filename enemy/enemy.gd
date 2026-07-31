@@ -53,14 +53,16 @@ func _physics_process(delta):
 		if not player:
 			return
 
-	var distance = global_position.distance_to(player.global_position)
+	# 3D Distance check (Includes height/Y-axis so skeletons can hit players above them!)
+	var distance_3d = global_position.distance_to(player.global_position)
 
-	if distance <= ATTACK_RANGE:
+	if distance_3d <= ATTACK_RANGE + 1.2:
 		velocity.x = 0
 		velocity.z = 0
-		attack_player()
+		attack_player() # Skeletons can now strike players standing on them!
+
 		
-	elif distance <= CHASE_RANGE:
+	elif distance_3d <= CHASE_RANGE:
 		var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
 		
 		if global_position.distance_to(target_pos) > 0.1:
@@ -107,7 +109,7 @@ func attack_player():
 	if not is_inside_tree(): return
 	
 	# PHASE 3: IMPACT! (Damage + Red Screen Flash + Knockback happen together!)
-	if player and global_position.distance_to(player.global_position) <= ATTACK_RANGE + 0.8:
+	if player and global_position.distance_to(player.global_position) <= ATTACK_RANGE + 1.5:
 		if player.has_method("take_damage"):
 			player.take_damage(attack_damage)
 			
