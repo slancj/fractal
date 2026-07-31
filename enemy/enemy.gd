@@ -178,10 +178,12 @@ func flash_hit():
 
 	var meshes = find_children("*", "MeshInstance3D")
 	for mesh in meshes:
-		mesh.material_override = flash_mat
+		if is_instance_valid(mesh):
+			mesh.material_override = flash_mat
 
 	# Snappy 0.05s flash (50 milliseconds)
 	await get_tree().create_timer(0.05).timeout
 
 	for mesh in meshes:
-		mesh.material_override = null
+		if is_instance_valid(mesh):
+			mesh.material_override = null

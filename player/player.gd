@@ -14,6 +14,24 @@ var is_attacking = false
 var attack_damage = 25
 var attack_queued = false # Remembers clicks if you click fast!
 
+# --- DOUBLE JUMP ---
+var jump_count = 0
+const MAX_JUMPS = 2
+
+# --- SEPARATE COOLDOWNS FOR DODGE & LUNGE ---
+var is_dodging = false
+var dodge_cooldown = false
+
+var is_lunging = false
+var lunge_cooldown = false
+
+const DODGE_SPEED = 20.0
+const LUNGE_SPEED = 22.0
+
+var shake_tween: Tween = null
+
+
+
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var camera = $Camera3D
@@ -49,19 +67,23 @@ func _unhandled_input(event):
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clamp(camera.rotation.x, deg_to_rad(-60), deg_to_rad(60))
 
+	# Press R to restart safely anytime
+	if Input.is_action_just_pressed("restart"):
+		GameManager.restart_game()
+
 func _physics_process(delta):
-	# Snappy Gravity & Fast-Falling
 	if not is_on_floor():
 		var effective_gravity = gravity * GRAVITY_MULTIPLIER
-		
-		# Fall 1.5x faster when coming down!
 		if velocity.y < 0:
 			effective_gravity *= 1.5
-			
 		velocity.y -= effective_gravity * delta
+	else:
+		jump_count = 0 # Reset jumps when touching ground!
 
-	if Input.is_action_just_pressed("jump") and is_on_floor():
+	# DOUBLE JUMP
+	if Input.is_action_just_pressed("jump") and jump_count < MAX_JUMPS:
 		velocity.y = JUMP_VELOCITY
+		jump_count += 1
 
 	if Input.is_action_just_pressed("attack"):
 		if not is_attacking:
@@ -70,14 +92,29 @@ func _physics_process(delta):
 			attack_queued = true
 
 	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_backward")
-	var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	
+	# 1. SHIFT KEY = WASD Dodge Roll
+	if Input.is_action_just_pressed("sprint") and not dodge_cooldown:
+		trigger_dodge(input_dir)
 
-	if direction:
-		velocity.x = direction.x * SPEED
-		velocity.z = direction.z * SPEED
-	else:
-		velocity.x = move_toward(velocity.x, 0, SPEED)
-		velocity.z = move_toward(velocity.z, 0, SPEED)
+	# 2. RMB / E KEY = 3D Rocket Lunge
+	if Input.is_action_just_pressed("lunge") and not lunge_cooldown:
+		camera_forward_lunge()
+
+	# Normal WASD Movement & Snappy Responsiveness (Runs when not actively dodging/lunging)
+	if not is_dodging and not is_lunging:
+		var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+		
+		var target_vel_x = direction.x * SPEED if direction else 0.0
+		var target_vel_z = direction.z * SPEED if direction else 0.0
+		
+		# Snappy acceleration & friction rate (80.0 * delta = ~0.25s full momentum recovery/stop)
+		var decel_rate = 80.0 * delta
+		velocity.x = move_toward(velocity.x, target_vel_x, decel_rate)
+		velocity.z = move_toward(velocity.z, target_vel_z, decel_rate)
+
+
+
 
 	move_and_slide()
 
@@ -98,25 +135,72 @@ func attack():
 		for body in bodies:
 			if body != self and body not in hit_targets and body.has_method("take_damage"):
 				hit_targets.append(body)
-				body.take_damage(attack_damage)
 				
-				# Play 3D Hit Sound & Freeze Frame (Hitstop) on Contact
+				# 1. KINETIC VELOCITY FORMULA (Scales from 1.0x to 3.0x based on speed!)
+				var current_speed = velocity.length() # Current 3D speed magnitude
+				var speed_multiplier = clamp(current_speed / SPEED, 1.0, 3.0)
+				
+				# 2. MINECRAFT FALLING CRIT MULTIPLIER
+				var is_falling = not is_on_floor() and velocity.y < 0
+				if is_falling:
+					speed_multiplier *= 1.5 # Extra 1.5x bonus for mid-air falling strikes!
+					
+				var final_damage = int(attack_damage * speed_multiplier)
+				
+				# 3. DETERMINE STRIKE TYPE FOR TEXT
+				var strike_type = "normal"
+				if speed_multiplier >= 2.0:
+					strike_type = "kinetic" # High speed strike!
+				elif is_falling:
+					strike_type = "crit"
+					
+				# 4. DEAL DAMAGE
+				body.take_damage(final_damage)
+				
+				# 5. SPAWN DAMAGE NUMBER & AUDIO
+				AudioManager.spawn_damage_number(final_damage, body.global_position, strike_type)
 				AudioManager.play_hit_sound(body.global_position)
-				trigger_hitstop()
 				
+				# 6. KNOCKBACK & HITSTOP SCALE WITH SPEED!
+				var knock_force = clamp(25.0 * speed_multiplier, 25.0, 50.0) # Faster speed = bigger knockback!
 				if body.has_method("apply_knockback"):
 					var knock_dir = -transform.basis.z.normalized()
-					body.apply_knockback(knock_dir * 25.0)
+					body.apply_knockback(knock_dir * knock_force)
 					
-		await get_tree().process_frame
+				if speed_multiplier >= 1.8:
+					shake_camera(0.20, 0.12)     # Strong camera shake for high-speed strikes!
+					trigger_hitstop(0.08)       # Heavy 0.08s freeze frame!
+				else:
+					trigger_hitstop(0.04)
+
+		var frame_tween = create_tween()
+		frame_tween.tween_interval(0.01)
+		await frame_tween.finished
 
 	hitbox_collision.disabled = true
 	
-	await get_tree().create_timer(0.1).timeout
+	var recovery = create_tween()
+	recovery.tween_interval(0.1)
+	await recovery.finished
 	is_attacking = false
 
 	if attack_queued:
 		attack()
+
+func shake_camera(duration: float = 0.20, intensity: float = 0.12):
+	var base_pos = Vector3(0, 0.5, 0)
+	if shake_tween and shake_tween.is_running():
+		shake_tween.kill()
+	camera.position = base_pos
+	
+	shake_tween = create_tween()
+	var steps = 5
+	var step_time = duration / steps
+	for i in range(steps):
+		var offset = Vector3(randf_range(-intensity, intensity), randf_range(-intensity, intensity), 0)
+		shake_tween.tween_property(camera, "position", base_pos + offset, step_time)
+	shake_tween.tween_property(camera, "position", base_pos, step_time)
+
 
 func take_damage(amount):
 	health = clamp(health - amount, 0, max_health)
@@ -125,9 +209,70 @@ func take_damage(amount):
 		die()
 
 func die():
-	get_tree().reload_current_scene()
+	set_physics_process(false)         # Immediately stop player physics
+	set_process_unhandled_input(false) # Ignore further inputs
+	
+	GameManager.on_player_died()       # Safely restart level via GameManager!
 
 func trigger_hitstop(duration: float = 0.04):
 	Engine.time_scale = 0.05
-	await get_tree().create_timer(duration, true, false, true).timeout
+	
+	# Node-bound tween that automatically dies if player/scene dies!
+	var tween = create_tween().set_ignore_time_scale(true)
+	tween.tween_interval(duration)
+	await tween.finished
+	
 	Engine.time_scale = 1.0
+
+# 1. WASD DODGE ROLL (Shift)
+func trigger_dodge(input_dir: Vector2):
+	is_dodging = true
+	dodge_cooldown = true
+	
+	var dodge_dir = Vector3.ZERO
+	if input_dir != Vector2.ZERO:
+		dodge_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+	else:
+		dodge_dir = -transform.basis.z.normalized()
+		
+	if is_lunging:
+		velocity += dodge_dir * DODGE_SPEED
+	else:
+		velocity.x = dodge_dir.x * DODGE_SPEED
+		velocity.z = dodge_dir.z * DODGE_SPEED
+	
+	var t = create_tween()
+	t.tween_interval(0.15)
+	await t.finished
+	is_dodging = false
+	
+	var cd = create_tween()
+	cd.tween_interval(0.3)
+	await cd.finished
+	dodge_cooldown = false
+
+# 2. 3D ROCKET LUNGE (RMB / E) - CANCELS DOWNWARD FALL FOR MID-AIR RECOVERY!
+func camera_forward_lunge():
+	is_lunging = true
+	lunge_cooldown = true
+	
+	var forward_3d = -camera.global_transform.basis.z.normalized()
+	
+	# Reset downward gravity fall momentum when aiming forward or up so you can recover back onto platforms!
+	if velocity.y < 0 and forward_3d.y > -0.5:
+		velocity.y = 0.0
+		
+	# MOMENTUM STACKING: Adds 22.0 speed in full 3D camera direction!
+	velocity += forward_3d * LUNGE_SPEED
+	
+	shake_camera(0.18, 0.1)
+	
+	var t = create_tween()
+	t.tween_interval(0.15)
+	await t.finished
+	is_lunging = false
+	
+	var cd = create_tween()
+	cd.tween_interval(0.3)
+	await cd.finished
+	lunge_cooldown = false

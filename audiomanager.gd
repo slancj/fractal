@@ -83,3 +83,35 @@ func play_hit_sound(hit_position: Vector3):
 
 	await sfx_slash.finished
 	container.queue_free()
+
+# --- SPAWN DAMAGE NUMBERS ---
+func spawn_damage_number(amount: int, hit_pos: Vector3, strike_type: String = "normal"):
+	var label = Label3D.new()
+	
+	if strike_type == "kinetic":
+		label.text = "KINETIC! " + str(amount)
+		label.font_size = 72
+		label.modulate = Color(1.0, 0.4, 0.0)  # Fiery Orange / Magenta
+	elif strike_type == "crit":
+		label.text = "CRIT! " + str(amount)
+		label.font_size = 68
+		label.modulate = Color(1.0, 0.85, 0.1) # Golden Yellow
+	else:
+		label.text = "-" + str(amount)
+		label.font_size = 48
+		label.modulate = Color(1.0, 0.2, 0.2)  # Red
+
+	label.outline_size = 12
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+
+	get_tree().current_scene.add_child(label)
+	label.global_position = hit_pos + Vector3(randf_range(-0.3, 0.3), 1.2, randf_range(-0.3, 0.3))
+
+	var float_height = 1.6 if strike_type != "normal" else 1.0
+	var tween = label.create_tween().set_parallel(true)
+	tween.tween_property(label, "global_position:y", label.global_position.y + float_height, 0.5)
+	tween.tween_property(label, "modulate:a", 0.0, 0.5)
+
+	await tween.finished
+	label.queue_free()
+
