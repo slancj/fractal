@@ -1,0 +1,40 @@
+[gd_scene format=3 uid="uid://ckavqb25bdaul"]
+
+[ext_resource type="PackedScene" uid="uid://b088lp3apqk4d" path="res://player/player.tscn" id="1_fj7yv"]
+[ext_resource type="Script" uid="uid://bmyr40mceujvu" path="res://spawner.gd" id="3_tlwt5"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_gdqht"]
+size = Vector3(30, 1, 30)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_gdqht"]
+size = Vector3(30, 1, 30)
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gv5m4"]
+
+[sub_resource type="Sky" id="Sky_ortwb"]
+sky_material = SubResource("ProceduralSkyMaterial_gv5m4")
+
+[sub_resource type="Environment" id="Environment_gdqht"]
+background_mode = 2
+sky = SubResource("Sky_ortwb")
+
+[node name="World" type="Node3D" unique_id=649159253]
+
+[node name="Floor" type="StaticBody3D" parent="." unique_id=762534337]
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Floor" unique_id=671752782]
+mesh = SubResource("BoxMesh_gdqht")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Floor" unique_id=1009632550]
+shape = SubResource("BoxShape3D_gdqht")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=1100629340]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=609193519]
+environment = SubResource("Environment_gdqht")
+
+[node name="Player" parent="." unique_id=2026201867 instance=ExtResource("1_fj7yv")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+
+[node name="EnemySpawner" type="Node3D" parent="." unique_id=1223663444]
+script = ExtResource("3_tlwt5")
