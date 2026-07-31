@@ -1,9 +1,15 @@
 [gd_scene format=3 uid="uid://bb0hyk8c22liu"]
 
 [ext_resource type="Script" uid="uid://1h8lf0wbnor4" path="res://enemy/enemy.gd" id="1_rgntv"]
+[ext_resource type="Script" uid="uid://pywb3dhucgal" path="res://src/components/health_component.gd" id="2_health"]
+[ext_resource type="Script" uid="uid://bnl0rb3yr25xf" path="res://src/components/hurtbox_component.gd" id="3_hurtbox"]
+[ext_resource type="Script" uid="uid://c3h5jkfaqqgk" path="res://src/components/hitbox_component.gd" id="4_hitbox"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_2mvqj"]
 height = 1.0
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_attack"]
+size = Vector3(2, 2, 2)
 
 [sub_resource type="ViewportTexture" id="ViewportTexture_gdqht"]
 viewport_path = NodePath("SubViewport")
@@ -11,11 +17,34 @@ viewport_path = NodePath("SubViewport")
 [node name="Enemy" type="CharacterBody3D" unique_id=1651226507]
 script = ExtResource("1_rgntv")
 
+[node name="HealthComponent" type="Node" parent="." unique_id=301020304]
+script = ExtResource("2_health")
+
+[node name="HurtboxComponent" type="Area3D" parent="." unique_id=301020305 node_paths=PackedStringArray("health_component")]
+script = ExtResource("3_hurtbox")
+health_component = NodePath("../HealthComponent")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="HurtboxComponent" unique_id=301020306]
+transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0)
+shape = SubResource("CapsuleShape3D_2mvqj")
+
+[node name="HitboxComponent" type="Area3D" parent="." unique_id=301020307]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -1.2)
+script = ExtResource("4_hitbox")
+damage = 15.0
+knockback_strength = 12.0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="HitboxComponent" unique_id=301020308]
+shape = SubResource("BoxShape3D_attack")
+disabled = true
+
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=515542297]
 transform = Transform3D(2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 1, 0)
 shape = SubResource("CapsuleShape3D_2mvqj")
 
 [node name="SubViewport" type="SubViewport" parent="." unique_id=1850074050]
+transparent_bg = true
+render_target_update_mode = 3
 size = Vector2i(200, 25)
 
 [node name="ProgressBar" type="ProgressBar" parent="SubViewport" unique_id=1796852993]

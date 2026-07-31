@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://bbftwdb63gs0c"]
+
+[ext_resource type="Script" path="res://src/components/projectile.gd" id="1_proj_script"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_fire"]
+albedo_color = Color(1, 0.3, 0.1, 1)
+emission_enabled = true
+emission = Color(1, 0.4, 0.1, 1)
+emission_energy_multiplier = 3.0
+
+[sub_resource type="SphereMesh" id="SphereMesh_lkvun"]
+material = SubResource("StandardMaterial3D_fire")
+radius = 0.3
+height = 0.6
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_dd341"]
+radius = 0.35
+
+[node name="Projectile" type="Area3D" unique_id=231088414]
+script = ExtResource("1_proj_script")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=973973582]
+mesh = SubResource("SphereMesh_lkvun")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=847915008]
+shape = SubResource("SphereShape3D_dd341")

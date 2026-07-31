@@ -13,10 +13,10 @@ viewport_path = NodePath("SubViewport")
 [node name="Skeleton_Minion" parent="." index="0" unique_id=468382394 instance=ExtResource("2_yiauj")]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, 0, 0, 0)
 
-[node name="HealthBarSprite" parent="." index="3" unique_id=214802150]
+[node name="HealthBarSprite" parent="." index="6" unique_id=214802150]
 texture = SubResource("ViewportTexture_ug3la")
 
-[node name="AnimationPlayer" parent="." index="4" unique_id=2047626455]
+[node name="AnimationPlayer" parent="." index="7" unique_id=2047626455]
 root_node = NodePath("../Skeleton_Minion")
 libraries/Rig_Medium_General = ExtResource("3_j6sq1")
 libraries/Rig_Medium_MovementBasic = ExtResource("4_jpuea")

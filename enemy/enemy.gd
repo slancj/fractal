@@ -5,7 +5,6 @@ extends CharacterBody3D
 const SPEED = 3.5
 const CHASE_RANGE = 12.0
 const ATTACK_RANGE = 2.0
-var attack_damage = 15
 
 var max_health = 100
 var health = 100
@@ -19,12 +18,114 @@ var player: Node3D = null
 
 @onready var health_bar = $SubViewport/ProgressBar
 @onready var anim_player = $AnimationPlayer
+@onready var health_component: HealthComponent = get_node_or_null("HealthComponent")
+@onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
+@onready var hitbox_component: HitboxComponent = get_node_or_null("HitboxComponent")
+@onready var hitbox_collision = get_node_or_null("HitboxComponent/CollisionShape3D")
+
+@export var is_boss: bool = false
+var boss_multiplier: float = 1.0
+var _boss_stats_applied: bool = false
 
 func _ready():
-	health_bar.max_value = max_health
-	health_bar.value = health
+	if health_component:
+		health_component.max_health = max_health
+		health_component.current_health = health
+		health_component.health_changed.connect(_on_health_changed)
+		health_component.died.connect(_on_died)
+	
+	if hurtbox_component:
+		hurtbox_component.hit_received.connect(_on_hit_received)
+
+	if hitbox_collision:
+		hitbox_collision.disabled = true
+
+	if health_bar:
+		health_bar.max_value = max_health
+		health_bar.value = health
+
 	if is_inside_tree():
 		player = get_tree().get_first_node_in_group("player")
+
+	if is_boss or _boss_stats_applied:
+		var mult = boss_multiplier if boss_multiplier > 1.0 else 5.0
+		_boss_stats_applied = false
+		apply_boss_stats(mult)
+
+func apply_boss_stats(multiplier: float = 5.0) -> void:
+	if _boss_stats_applied and boss_multiplier == multiplier:
+		return
+		
+	is_boss = true
+	boss_multiplier = multiplier
+	
+	if not is_node_ready():
+		_boss_stats_applied = true
+		return
+
+	_boss_stats_applied = true
+	
+	# 1. Scale physical 3D size
+	scale = Vector3(multiplier, multiplier, multiplier)
+	
+	# 2. Inversely scale health bar sprite so it remains readable and proportional
+	var bar_sprite = get_node_or_null("HealthBarSprite")
+	if bar_sprite:
+		bar_sprite.scale = Vector3(1.2 / multiplier, 1.2 / multiplier, 1.2 / multiplier)
+
+	# 3. Scale Health
+	if health_component:
+		health_component.max_health *= multiplier
+		health_component.current_health *= multiplier
+		max_health = health_component.max_health
+		health = health_component.current_health
+	else:
+		max_health *= multiplier
+		health *= multiplier
+		
+	if health_bar:
+		health_bar.max_value = max_health
+		health_bar.value = health
+		
+	# 3. Scale Damage
+	var hitbox_comp = find_child("*Hitbox*", true, false)
+	if hitbox_comp and "damage" in hitbox_comp:
+		hitbox_comp.damage *= multiplier
+		if "knockback_strength" in hitbox_comp:
+			hitbox_comp.knockback_strength *= multiplier
+
+func _on_health_changed(current: float, maximum: float) -> void:
+	health = current
+	max_health = maximum
+	if health_bar:
+		health_bar.max_value = maximum
+		health_bar.value = current
+
+func _on_died() -> void:
+	die()
+
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
+	if knockback_vec != Vector3.ZERO:
+		apply_knockback(knockback_vec)
+	flash_hit()
+	
+	if player:
+		var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
+		if global_position.distance_to(target_pos) > 0.1:
+			look_at(target_pos, Vector3.UP)
+	
+	print("Skeleton hit via component! Remaining Health: ", health)
+	
+	if health > 0:
+		is_attacking = true
+		if anim_player:
+			if anim_player.has_animation("Rig_Medium_General/Hit_A"):
+				anim_player.play("Rig_Medium_General/Hit_A")
+			elif anim_player.has_animation("Rig_Medium_General/Hit_B"):
+				anim_player.play("Rig_Medium_General/Hit_B")
+		if not is_inside_tree(): return
+		await get_tree().create_timer(0.4).timeout
+		is_attacking = false
 
 func _physics_process(delta):
 	if is_dead or not is_inside_tree():
@@ -53,21 +154,19 @@ func _physics_process(delta):
 		if not player:
 			return
 
-	# 3D Distance check (Includes height/Y-axis so skeletons can hit players above them!)
-	var distance_3d = global_position.distance_to(player.global_position)
+	# Always face player when in range/chasing
+	var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
+	if global_position.distance_to(target_pos) > 0.1:
+		look_at(target_pos, Vector3.UP)
 
-	if distance_3d <= ATTACK_RANGE + 1.2:
+	# 2D horizontal distance check for accurate melee range
+	var distance_horizontal = global_position.distance_to(target_pos)
+
+	if distance_horizontal <= ATTACK_RANGE:
 		velocity.x = 0
 		velocity.z = 0
-		attack_player() # Skeletons can now strike players standing on them!
-
-		
-	elif distance_3d <= CHASE_RANGE:
-		var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
-		
-		if global_position.distance_to(target_pos) > 0.1:
-			look_at(target_pos, Vector3.UP)
-		
+		attack_player()
+	elif distance_horizontal <= CHASE_RANGE:
 		var direction = (target_pos - global_position).normalized()
 		velocity.x = direction.x * SPEED
 		velocity.z = direction.z * SPEED
@@ -94,6 +193,11 @@ func attack_player():
 	velocity.x = 0
 	velocity.z = 0
 
+	if player:
+		var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
+		if global_position.distance_to(target_pos) > 0.1:
+			look_at(target_pos, Vector3.UP)
+
 	print("Skeleton is attacking you!")
 	
 	# PHASE 1: WIND-UP (Start animation)
@@ -108,58 +212,44 @@ func attack_player():
 	await get_tree().create_timer(0.75).timeout
 	if not is_inside_tree(): return
 	
-	# PHASE 3: IMPACT! (Damage + Red Screen Flash + Knockback happen together!)
-	if player and global_position.distance_to(player.global_position) <= ATTACK_RANGE + 1.5:
-		if player.has_method("take_damage"):
-			player.take_damage(attack_damage)
-			
-			if player.has_method("apply_knockback"):
-				var knock_dir = (player.global_position - global_position).normalized()
-				player.apply_knockback(knock_dir * 12.0)
+	# PHASE 3: IMPACT! (Activate HitboxComponent collision during active strike window)
+	if hitbox_collision:
+		hitbox_collision.disabled = false
 
-	# PHASE 4: RECOVERY (Wait 0.55s for rest of swing to finish)
 	if not is_inside_tree(): return
-	await get_tree().create_timer(0.55).timeout
+	await get_tree().create_timer(0.25).timeout
+	
+	if hitbox_collision:
+		hitbox_collision.disabled = true
+
+	# PHASE 4: RECOVERY (Wait 0.30s for rest of swing to finish)
+	if not is_inside_tree(): return
+	await get_tree().create_timer(0.30).timeout
 	
 	is_attacking = false
 
 func take_damage(amount):
 	if is_dead:
 		return
-		
-	health -= amount
-	health = clamp(health, 0, max_health)
-	health_bar.value = health
-	
-	# FLASH ENEMY WHITE ON HIT!
-	flash_hit()
-	
-	print("Skeleton hit! Remaining Health: ", health)
-	
-	if health > 0:
-		is_attacking = true
-		
-		if anim_player:
-			if anim_player.has_animation("Rig_Medium_General/Hit_A"):
-				anim_player.play("Rig_Medium_General/Hit_A")
-			elif anim_player.has_animation("Rig_Medium_General/Hit_B"):
-				anim_player.play("Rig_Medium_General/Hit_B")
-				
-		if not is_inside_tree(): return
-		await get_tree().create_timer(0.4).timeout
-		is_attacking = false
-	else:
-		die()
+	if health_component:
+		health_component.take_damage(amount)
 
 # RECEIVE KNOCKBACK
 func apply_knockback(force: Vector3):
-	knockback = force
+	if is_boss:
+		knockback = force * 0.3 # Bosses have 70% knockback resistance!
+	else:
+		knockback = force
 
 func die():
 	is_dead = true
 	print("Skeleton defeated!")
-	$CollisionShape3D.disabled = true
-	$HealthBarSprite.visible = false
+	var col = get_node_or_null("CollisionShape3D")
+	if col:
+		col.disabled = true
+	var bar_sprite = get_node_or_null("HealthBarSprite")
+	if bar_sprite:
+		bar_sprite.visible = false
 	
 	if anim_player:
 		if anim_player.has_animation("Rig_Medium_General/Death_A"):

@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://b088lp3apqk4d"]
 
 [ext_resource type="Script" uid="uid://b0gd8hrqpvtbb" path="res://player/player.gd" id="1_oul6g"]
+[ext_resource type="Script" uid="uid://pywb3dhucgal" path="res://src/components/health_component.gd" id="2_health"]
+[ext_resource type="Script" uid="uid://bnl0rb3yr25xf" path="res://src/components/hurtbox_component.gd" id="3_hurtbox"]
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_gv5m4"]
 
@@ -11,6 +13,18 @@ size = Vector3(2, 1.5, 2.5)
 
 [node name="Player" type="CharacterBody3D" unique_id=2026201867]
 script = ExtResource("1_oul6g")
+
+[node name="HealthComponent" type="Node" parent="." unique_id=2026201868]
+script = ExtResource("2_health")
+max_health = 250.0
+
+[node name="HurtboxComponent" type="Area3D" parent="." unique_id=2026201869 node_paths=PackedStringArray("health_component")]
+script = ExtResource("3_hurtbox")
+health_component = NodePath("../HealthComponent")
+team = "player"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="HurtboxComponent" unique_id=2026201870]
+shape = SubResource("CapsuleShape3D_f3sb7")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1234692610]
 mesh = SubResource("CapsuleMesh_gv5m4")

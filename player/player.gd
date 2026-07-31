@@ -6,8 +6,8 @@ const JUMP_VELOCITY = 9 # Lowered from 10.0 -> Stops jumping too high
 const GRAVITY_MULTIPLIER = 3 # Increased to 4x Earth gravity -> Heavy & snappy!
 const MOUSE_SENSITIVITY = 0.003
 
-var max_health = 100
-var health = 100
+var max_health = 250
+var health = 250
 
 # --- COMBAT ---
 var is_attacking = false
@@ -38,14 +38,49 @@ var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 @onready var attack_hitbox = $AttackHitbox
 @onready var hitbox_collision = $AttackHitbox/CollisionShape3D
 @onready var health_bar = $HUD/HealthBar
+@onready var damage_overlay = $HUD/DamageOverlay
+@onready var health_component: HealthComponent = get_node_or_null("HealthComponent")
+@onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
 
 func _ready():
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	hitbox_collision.disabled = true
 	add_to_group("player")
 	
+	if health_component:
+		health_component.max_health = max_health
+		health_component.current_health = health
+		health_component.health_changed.connect(_on_health_changed)
+		health_component.died.connect(_on_died)
+
+	if hurtbox_component:
+		hurtbox_component.hit_received.connect(_on_hit_received)
+		
 	health_bar.max_value = max_health
 	health_bar.value = health
+
+func _on_health_changed(current: float, maximum: float) -> void:
+	health = current
+	max_health = maximum
+	if health_bar:
+		health_bar.max_value = maximum
+		health_bar.value = current
+
+func _on_died() -> void:
+	die()
+
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
+	if knockback_vec != Vector3.ZERO:
+		velocity += knockback_vec
+	flash_damage_overlay()
+
+func flash_damage_overlay():
+	if damage_overlay:
+		damage_overlay.visible = true
+		var t = create_tween()
+		t.tween_interval(0.15)
+		await t.finished
+		damage_overlay.visible = false
 
 func _unhandled_input(event):
 	# 1. Press ESCAPE to toggle mouse cursor
@@ -130,48 +165,49 @@ func attack():
 	# Active swing window
 	while timer < swing_duration:
 		timer += get_process_delta_time()
-		var bodies = attack_hitbox.get_overlapping_bodies()
+		var targets = []
+		for area in attack_hitbox.get_overlapping_areas():
+			if area is HurtboxComponent:
+				# Ignore player's own hurtbox and teammates!
+				if area.get_parent() == self or area == hurtbox_component or area.team == "player":
+					continue
+				targets.append(area)
 		
-		for body in bodies:
-			if body != self and body not in hit_targets and body.has_method("take_damage"):
-				hit_targets.append(body)
+		for target in targets:
+			if target in hit_targets:
+				continue
+			hit_targets.append(target)
+			if target is HurtboxComponent and target.get_parent() != null:
+				hit_targets.append(target.get_parent())
+			
+			var current_speed = velocity.length()
+			var speed_multiplier = clamp(current_speed / SPEED, 1.0, 3.0)
+			var is_falling = not is_on_floor() and velocity.y < 0
+			if is_falling:
+				speed_multiplier *= 1.5
 				
-				# 1. KINETIC VELOCITY FORMULA (Scales from 1.0x to 3.0x based on speed!)
-				var current_speed = velocity.length() # Current 3D speed magnitude
-				var speed_multiplier = clamp(current_speed / SPEED, 1.0, 3.0)
+			var final_damage = int(attack_damage * speed_multiplier)
+			var strike_type = "normal"
+			if speed_multiplier >= 2.0:
+				strike_type = "kinetic"
+			elif is_falling:
+				strike_type = "crit"
 				
-				# 2. MINECRAFT FALLING CRIT MULTIPLIER
-				var is_falling = not is_on_floor() and velocity.y < 0
-				if is_falling:
-					speed_multiplier *= 1.5 # Extra 1.5x bonus for mid-air falling strikes!
-					
-				var final_damage = int(attack_damage * speed_multiplier)
-				
-				# 3. DETERMINE STRIKE TYPE FOR TEXT
-				var strike_type = "normal"
-				if speed_multiplier >= 2.0:
-					strike_type = "kinetic" # High speed strike!
-				elif is_falling:
-					strike_type = "crit"
-					
-				# 4. DEAL DAMAGE
-				body.take_damage(final_damage)
-				
-				# 5. SPAWN DAMAGE NUMBER & AUDIO
-				AudioManager.spawn_damage_number(final_damage, body.global_position, strike_type)
-				AudioManager.play_hit_sound(body.global_position)
-				
-				# 6. KNOCKBACK & HITSTOP SCALE WITH SPEED!
-				var knock_force = clamp(25.0 * speed_multiplier, 25.0, 50.0) # Faster speed = bigger knockback!
-				if body.has_method("apply_knockback"):
-					var knock_dir = -transform.basis.z.normalized()
-					body.apply_knockback(knock_dir * knock_force)
-					
-				if speed_multiplier >= 1.8:
-					shake_camera(0.20, 0.12)     # Strong camera shake for high-speed strikes!
-					trigger_hitstop(0.08)       # Heavy 0.08s freeze frame!
-				else:
-					trigger_hitstop(0.04)
+			var knock_force = clamp(25.0 * speed_multiplier, 25.0, 50.0)
+			var knock_dir = -transform.basis.z.normalized()
+			
+			if target is HurtboxComponent:
+				target.take_hit(final_damage, knock_dir * knock_force)
+			
+			var pos = target.global_position if "global_position" in target else global_position
+			AudioManager.spawn_damage_number(final_damage, pos, strike_type)
+			AudioManager.play_hit_sound(pos)
+			
+			if speed_multiplier >= 1.8:
+				shake_camera(0.20, 0.12)
+				trigger_hitstop(0.08)
+			else:
+				trigger_hitstop(0.04)
 
 		var frame_tween = create_tween()
 		frame_tween.tween_interval(0.01)
@@ -203,10 +239,8 @@ func shake_camera(duration: float = 0.20, intensity: float = 0.12):
 
 
 func take_damage(amount):
-	health = clamp(health - amount, 0, max_health)
-	health_bar.value = health
-	if health <= 0:
-		die()
+	if health_component:
+		health_component.take_damage(amount)
 
 func die():
 	set_physics_process(false)         # Immediately stop player physics
