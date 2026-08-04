@@ -11,6 +11,7 @@ var health = 100
 
 var is_attacking = false
 var is_dead = false
+var is_stunned: bool = false
 var knockback: Vector3 = Vector3.ZERO # Knockback velocity storage
 
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -104,7 +105,7 @@ func _on_health_changed(current: float, maximum: float) -> void:
 func _on_died() -> void:
 	die()
 
-func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null) -> void:
 	if knockback_vec != Vector3.ZERO:
 		apply_knockback(knockback_vec)
 	flash_hit()
@@ -116,7 +117,7 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
 	
 	print("Skeleton hit via component! Remaining Health: ", health)
 	
-	if health > 0:
+	if health > 0 and not is_stunned:
 		is_attacking = true
 		if anim_player:
 			if anim_player.has_animation("Rig_Medium_General/Hit_A"):
@@ -125,24 +126,78 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
 				anim_player.play("Rig_Medium_General/Hit_B")
 		if not is_inside_tree(): return
 		await get_tree().create_timer(0.4).timeout
-		is_attacking = false
+		if not is_stunned:
+			is_attacking = false
+
+func apply_stun(duration: float) -> void:
+	if is_dead: return
+	if is_boss and duration < 0.5: return # Bosses ignore short micro-stuns
+
+	is_stunned = true
+	is_attacking = false # Cancel any active attack
+	
+	# 1. Turn off danger hitbox immediately
+	if hitbox_collision:
+		hitbox_collision.disabled = true
+		
+	# 2. FORCE STOP current attack animation & play Hit reaction
+	if anim_player:
+		anim_player.stop() # Immediately cuts off attack swing
+		if anim_player.has_animation("Rig_Medium_General/Hit_A"):
+			anim_player.play("Rig_Medium_General/Hit_A")
+			
+	# 3. TURN ON GOLDEN STUN GLOW
+	_set_stun_glow(true)
+
+	# 4. Wait for stun duration
+	await get_tree().create_timer(duration).timeout
+	
+	# 5. TURN OFF GOLDEN STUN GLOW
+	_set_stun_glow(false)
+	is_stunned = false
+
+# Golden Emission Material Overlay
+func _set_stun_glow(enabled: bool) -> void:
+	var meshes = find_children("*", "MeshInstance3D")
+	if enabled:
+		var stun_mat = StandardMaterial3D.new()
+		stun_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		stun_mat.albedo_color = Color(1.0, 0.8, 0.2) # Gold Tint
+		stun_mat.emission_enabled = true
+		stun_mat.emission = Color(1.0, 0.7, 0.0)     # Golden Glow
+		stun_mat.emission_energy_multiplier = 2.5    # Bright & readable
+		
+		for mesh in meshes:
+			if is_instance_valid(mesh):
+				mesh.material_override = stun_mat
+	else:
+		for mesh in meshes:
+			if is_instance_valid(mesh):
+				mesh.material_override = null
 
 func _physics_process(delta):
 	if is_dead or not is_inside_tree():
 		return
 
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		var grav_mult = 2.2 if velocity.y < 0 else 1.8
+		velocity.y -= gravity * grav_mult * delta
 
 	# --- HANDLE KNOCKBACK FIRST ---
 	if knockback.length() > 0.1:
-		knockback = knockback.lerp(Vector3.ZERO, 10.0 * delta)
+		knockback = knockback.lerp(Vector3.ZERO, 12.0 * delta)
 		velocity.x = knockback.x
 		velocity.z = knockback.z
 		move_and_slide()
 		return # Pause chasing while being knocked back!
 	else:
 		knockback = Vector3.ZERO
+
+	if is_stunned:
+		velocity.x = move_toward(velocity.x, 0.0, 15.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 15.0 * delta)
+		move_and_slide()
+		return
 
 	if is_attacking:
 		move_and_slide()
@@ -210,7 +265,7 @@ func attack_player():
 	# PHASE 2: WAIT FOR STRIKE MOMENT (0.75s wind-up delay)
 	if not is_inside_tree(): return
 	await get_tree().create_timer(0.75).timeout
-	if not is_inside_tree(): return
+	if not is_inside_tree() or is_dead or is_stunned: return
 	
 	# PHASE 3: IMPACT! (Activate HitboxComponent collision during active strike window)
 	if hitbox_collision:
@@ -222,11 +277,14 @@ func attack_player():
 	if hitbox_collision:
 		hitbox_collision.disabled = true
 
+	if is_dead or is_stunned: return
+
 	# PHASE 4: RECOVERY (Wait 0.30s for rest of swing to finish)
 	if not is_inside_tree(): return
 	await get_tree().create_timer(0.30).timeout
 	
-	is_attacking = false
+	if not is_stunned:
+		is_attacking = false
 
 func take_damage(amount):
 	if is_dead:
@@ -236,10 +294,13 @@ func take_damage(amount):
 
 # RECEIVE KNOCKBACK
 func apply_knockback(force: Vector3):
-	if is_boss:
-		knockback = force * 0.3 # Bosses have 70% knockback resistance!
-	else:
-		knockback = force
+	var actual_force = force * 0.3 if is_boss else force
+	# Store only horizontal velocity in knockback for lerp decay
+	knockback = Vector3(actual_force.x, 0.0, actual_force.z)
+
+	# Direct vertical impulse for launches
+	if actual_force.y != 0.0:
+		velocity.y = actual_force.y
 
 func die():
 	is_dead = true
@@ -263,6 +324,7 @@ func die():
 	queue_free()
 
 func flash_hit():
+	if is_stunned: return
 	# Additive blend overlay (keeps original texture details visible!)
 	var flash_mat = StandardMaterial3D.new()
 	flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -275,6 +337,8 @@ func flash_hit():
 
 	# Snappy 0.05s flash (50 milliseconds)
 	await get_tree().create_timer(0.05).timeout
+
+	if is_stunned: return
 
 	for mesh in meshes:
 		if is_instance_valid(mesh):

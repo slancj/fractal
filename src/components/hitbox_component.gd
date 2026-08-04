@@ -20,4 +20,4 @@ func _on_area_entered(area: Area3D) -> void:
 			return
 
 		var knockback_dir = (hurtbox.global_position - global_position).normalized()
-		hurtbox.take_hit(damage, knockback_dir * knockback_strength)
+		hurtbox.take_hit(damage, knockback_dir * knockback_strength, get_parent())

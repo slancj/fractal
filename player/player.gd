@@ -28,10 +28,19 @@ var lunge_cooldown = false
 const DODGE_SPEED = 20.0
 const LUNGE_SPEED = 22.0
 
+# --- GUARD & PARRIES (Right Mouse Button) ---
+var is_guarding = false
+var guard_timer = 0.0
+const PERFECT_GUARD_WINDOW = 0.2 # 200ms window for parry
+const GUARD_SPEED_MULT = 0.4     # 60% slower movement while blocking
+
+# --- HEAVY KNOCKBACK HIT ('F' Key) ---
+var is_knockback_attacking = false
+var knockback_cooldown = false
+const KNOCKBACK_FORCE = 60.0
+const KNOCKBACK_COOLDOWN_TIME = 1.2
+
 var shake_tween: Tween = null
-
-
-
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var camera = $Camera3D
@@ -69,18 +78,72 @@ func _on_health_changed(current: float, maximum: float) -> void:
 func _on_died() -> void:
 	die()
 
-func _on_hit_received(damage_amount: float, knockback_vec: Vector3) -> void:
-	if knockback_vec != Vector3.ZERO:
-		velocity += knockback_vec
-	flash_damage_overlay()
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null) -> void:
+	if is_guarding:
+		if guard_timer <= PERFECT_GUARD_WINDOW:
+			# --- PERFECT GUARD / PARRY ---
+			# 1. Restore 100% of damage taken
+			if health_component:
+				health_component.current_health = min(health_component.current_health + damage_amount, max_health)
+				health_bar.value = health_component.current_health
+				health = health_component.current_health
+			
+			# 2. Reflect 50% damage back to attacker & apply 1.0s Golden Stun!
+			if attacker and is_instance_valid(attacker):
+				var reflected_damage = damage_amount * 0.5
+				if attacker.has_method("take_damage"):
+					attacker.take_damage(reflected_damage)
+				if attacker.has_method("apply_stun"):
+					attacker.apply_stun(1.0)
+				var pos = attacker.global_position if "global_position" in attacker else global_position
+				AudioManager.spawn_damage_number(reflected_damage, pos, "crit")
+
+			# 3. Ignore knockback & trigger juice
+			shake_camera(0.25, 0.20)
+			trigger_hitstop(0.10)
+			AudioManager.play_hit_sound(global_position)
+			print("PERFECT GUARD / PARRY!")
+		else:
+			# --- REGULAR BLOCK (75% Damage Reduction, 80% Knockback Reduction) ---
+			var blocked_damage = damage_amount * 0.75
+			if health_component:
+				health_component.current_health = min(health_component.current_health + blocked_damage, max_health)
+				health_bar.value = health_component.current_health
+				health = health_component.current_health
+			
+			if knockback_vec != Vector3.ZERO:
+				velocity += knockback_vec * 0.2 # 80% knockback reduction
+				
+			shake_camera(0.10, 0.05)
+			flash_guard_overlay()
+			print("BLOCKED! Reduced damage taken.")
+	else:
+		# UNBLOCKED HIT
+		if knockback_vec != Vector3.ZERO:
+			velocity += knockback_vec
+		flash_damage_overlay()
 
 func flash_damage_overlay():
 	if damage_overlay:
+		var prev_color = damage_overlay.color
+		damage_overlay.color = Color(1.0, 0.0, 0.0, 0.15)
 		damage_overlay.visible = true
 		var t = create_tween()
 		t.tween_interval(0.15)
 		await t.finished
 		damage_overlay.visible = false
+		damage_overlay.color = prev_color
+
+func flash_guard_overlay():
+	if damage_overlay:
+		var prev_color = damage_overlay.color
+		damage_overlay.color = Color(0.2, 0.6, 1.0, 0.20) # Blue shield flash
+		damage_overlay.visible = true
+		var t = create_tween()
+		t.tween_interval(0.10)
+		await t.finished
+		damage_overlay.visible = false
+		damage_overlay.color = prev_color
 
 func _unhandled_input(event):
 	# 1. Press ESCAPE to toggle mouse cursor
@@ -90,17 +153,23 @@ func _unhandled_input(event):
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
-	# 2. Left-Click anywhere on screen to re-lock mouse and re-enter the game!
+	# 2. Left-Click anywhere on screen to re-lock mouse
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-			get_viewport().set_input_as_handled() # Prevents swinging weapon on re-entry click
+			get_viewport().set_input_as_handled()
 
 	# 3. Rotate camera when mouse is captured
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clamp(camera.rotation.x, deg_to_rad(-60), deg_to_rad(60))
+
+	# 4. Heavy Knockback Hit ('F' Key) input event
+	if event is InputEventKey and event.pressed and not event.is_echo():
+		if event.keycode == KEY_F or event.physical_keycode == KEY_F:
+			if not knockback_cooldown and not is_attacking and not is_knockback_attacking:
+				trigger_knockback_hit()
 
 	# Press R to restart safely anytime
 	if Input.is_action_just_pressed("restart"):
@@ -113,14 +182,29 @@ func _physics_process(delta):
 			effective_gravity *= 1.5
 		velocity.y -= effective_gravity * delta
 	else:
-		jump_count = 0 # Reset jumps when touching ground!
+		jump_count = 0
 
 	# DOUBLE JUMP
 	if Input.is_action_just_pressed("jump") and jump_count < MAX_JUMPS:
 		velocity.y = JUMP_VELOCITY
 		jump_count += 1
 
-	if Input.is_action_just_pressed("attack"):
+	# --- GUARD MECHANIC (Right Mouse Button) ---
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not is_attacking and not is_knockback_attacking:
+		if not is_guarding:
+			is_guarding = true
+			guard_timer = 0.0
+		else:
+			guard_timer += delta
+	else:
+		is_guarding = false
+		guard_timer = 0.0
+
+	# --- HEAVY KNOCKBACK HIT ('F' Key) ---
+	if (Input.is_key_pressed(KEY_F) or Input.is_physical_key_pressed(KEY_F) or Input.is_action_just_pressed("knockback_hit")) and not knockback_cooldown and not is_attacking and not is_knockback_attacking:
+		trigger_knockback_hit()
+
+	if Input.is_action_just_pressed("attack") and not is_guarding:
 		if not is_attacking:
 			attack()
 		else:
@@ -132,26 +216,96 @@ func _physics_process(delta):
 	if Input.is_action_just_pressed("sprint") and not dodge_cooldown:
 		trigger_dodge(input_dir)
 
-	# 2. RMB / E KEY = 3D Rocket Lunge
-	if Input.is_action_just_pressed("lunge") and not lunge_cooldown:
+	# 2. 'E' KEY = 3D Rocket Lunge
+	if Input.is_key_pressed(KEY_E) and not lunge_cooldown:
 		camera_forward_lunge()
 
-	# Normal WASD Movement & Snappy Responsiveness (Runs when not actively dodging/lunging)
+	# Normal WASD Movement & Snappy Responsiveness
 	if not is_dodging and not is_lunging:
 		var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 		
-		var target_vel_x = direction.x * SPEED if direction else 0.0
-		var target_vel_z = direction.z * SPEED if direction else 0.0
+		# Slow down movement speed while holding guard
+		var current_speed = SPEED * GUARD_SPEED_MULT if is_guarding else SPEED
+		var target_vel_x = direction.x * current_speed if direction else 0.0
+		var target_vel_z = direction.z * current_speed if direction else 0.0
 		
-		# Snappy acceleration & friction rate (80.0 * delta = ~0.25s full momentum recovery/stop)
 		var decel_rate = 80.0 * delta
 		velocity.x = move_toward(velocity.x, target_vel_x, decel_rate)
 		velocity.z = move_toward(velocity.z, target_vel_z, decel_rate)
 
-
-
-
 	move_and_slide()
+
+# --- HEAVY KNOCKBACK HIT EXECUTION ('F' KEY) ---
+func trigger_knockback_hit():
+	is_knockback_attacking = true
+	knockback_cooldown = true
+
+	hitbox_collision.disabled = false
+	shake_camera(0.25, 0.20)
+	
+	# Forward burst momentum
+	var forward_burst = -transform.basis.z.normalized() * 10.0
+	velocity.x += forward_burst.x
+	velocity.z += forward_burst.z
+
+	var hit_targets = []
+	var timer = 0.0
+	var hit_duration = 0.25
+
+	# Active hit window loop to catch physics collisions across frames
+	while timer < hit_duration:
+		timer += get_process_delta_time()
+		var targets = []
+		for area in attack_hitbox.get_overlapping_areas():
+			if area is HurtboxComponent:
+				if area.get_parent() == self or area == hurtbox_component or area.team == "player":
+					continue
+				targets.append(area)
+		
+		for area in targets:
+			var target_parent = area.get_parent()
+			if area in hit_targets or (target_parent != null and target_parent in hit_targets):
+				continue
+			hit_targets.append(area)
+			if target_parent != null:
+				hit_targets.append(target_parent)
+
+			# Calculate 2D horizontal direction outward from player
+			var horiz_dir = Vector3(area.global_position.x - global_position.x, 0.0, area.global_position.z - global_position.z)
+			if horiz_dir.length() < 0.1:
+				horiz_dir = -transform.basis.z
+				horiz_dir.y = 0.0
+			horiz_dir = horiz_dir.normalized()
+
+			# Strong horizontal blast (40.0) + snappy vertical launch velocity (11.0 m/s = ~3m launch height)
+			var knockback_vec = Vector3(horiz_dir.x * 40.0, 11.0, horiz_dir.z * 40.0)
+
+			# Deal 15 damage + tuned knockback
+			area.take_hit(15.0, knockback_vec, self)
+			
+			# Apply 1.2s Golden Stun to enemy
+			if target_parent != null and target_parent.has_method("apply_stun"):
+				target_parent.apply_stun(1.2)
+			elif area.get_parent() != null and area.get_parent().has_method("apply_stun"):
+				area.get_parent().apply_stun(1.2)
+			
+			var pos = area.global_position
+			AudioManager.spawn_damage_number(15, pos, "kinetic")
+			AudioManager.play_hit_sound(pos)
+			trigger_hitstop(0.06)
+
+		var frame_tween = create_tween()
+		frame_tween.tween_interval(0.01)
+		await frame_tween.finished
+
+	hitbox_collision.disabled = true
+	is_knockback_attacking = false
+
+	# Cooldown delay
+	var cd = create_tween()
+	cd.tween_interval(KNOCKBACK_COOLDOWN_TIME)
+	await cd.finished
+	knockback_cooldown = false
 
 func attack():
 	is_attacking = true
@@ -168,7 +322,6 @@ func attack():
 		var targets = []
 		for area in attack_hitbox.get_overlapping_areas():
 			if area is HurtboxComponent:
-				# Ignore player's own hurtbox and teammates!
 				if area.get_parent() == self or area == hurtbox_component or area.team == "player":
 					continue
 				targets.append(area)
@@ -197,7 +350,12 @@ func attack():
 			var knock_dir = -transform.basis.z.normalized()
 			
 			if target is HurtboxComponent:
-				target.take_hit(final_damage, knock_dir * knock_force)
+				target.take_hit(final_damage, knock_dir * knock_force, self)
+			
+			var target_node = target.get_parent() if target is HurtboxComponent else target
+			if target_node and target_node.has_method("apply_stun"):
+				if strike_type in ["kinetic", "crit"] or speed_multiplier >= 1.8:
+					target_node.apply_stun(0.4)
 			
 			var pos = target.global_position if "global_position" in target else global_position
 			AudioManager.spawn_damage_number(final_damage, pos, strike_type)
@@ -237,25 +395,20 @@ func shake_camera(duration: float = 0.20, intensity: float = 0.12):
 		shake_tween.tween_property(camera, "position", base_pos + offset, step_time)
 	shake_tween.tween_property(camera, "position", base_pos, step_time)
 
-
 func take_damage(amount):
 	if health_component:
 		health_component.take_damage(amount)
 
 func die():
-	set_physics_process(false)         # Immediately stop player physics
-	set_process_unhandled_input(false) # Ignore further inputs
-	
-	GameManager.on_player_died()       # Safely restart level via GameManager!
+	set_physics_process(false)
+	set_process_unhandled_input(false)
+	GameManager.on_player_died()
 
 func trigger_hitstop(duration: float = 0.04):
 	Engine.time_scale = 0.05
-	
-	# Node-bound tween that automatically dies if player/scene dies!
 	var tween = create_tween().set_ignore_time_scale(true)
 	tween.tween_interval(duration)
 	await tween.finished
-	
 	Engine.time_scale = 1.0
 
 # 1. WASD DODGE ROLL (Shift)
@@ -285,20 +438,17 @@ func trigger_dodge(input_dir: Vector2):
 	await cd.finished
 	dodge_cooldown = false
 
-# 2. 3D ROCKET LUNGE (RMB / E) - CANCELS DOWNWARD FALL FOR MID-AIR RECOVERY!
+# 2. 3D ROCKET LUNGE ('E' Key)
 func camera_forward_lunge():
 	is_lunging = true
 	lunge_cooldown = true
 	
 	var forward_3d = -camera.global_transform.basis.z.normalized()
 	
-	# Reset downward gravity fall momentum when aiming forward or up so you can recover back onto platforms!
 	if velocity.y < 0 and forward_3d.y > -0.5:
 		velocity.y = 0.0
 		
-	# MOMENTUM STACKING: Adds 22.0 speed in full 3D camera direction!
 	velocity += forward_3d * LUNGE_SPEED
-	
 	shake_camera(0.18, 0.1)
 	
 	var t = create_tween()

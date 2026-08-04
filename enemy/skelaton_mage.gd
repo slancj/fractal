@@ -16,19 +16,41 @@ func _physics_process(delta: float) -> void:
 		super._physics_process(delta)
 		return
 
+	# Always handle gravity and knockback from BaseEnemy first!
+	if not is_on_floor():
+		velocity.y -= gravity * 2.0 * delta
+
+	if knockback.length() > 0.1:
+		knockback = knockback.lerp(Vector3.ZERO, 12.0 * delta)
+		velocity.x = knockback.x
+		velocity.z = knockback.z
+		move_and_slide()
+		return
+	else:
+		knockback = Vector3.ZERO
+
+	if is_stunned:
+		velocity.x = move_toward(velocity.x, 0.0, 15.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 15.0 * delta)
+		move_and_slide()
+		return
+
 	var distance = global_position.distance_to(player.global_position)
 
 	# If player is between 3 and 12 meters away, stop moving and cast spells!
 	if distance <= 12.0 and distance >= 3.0:
-		velocity.x = 0
-		velocity.z = 0
+		velocity.x = move_toward(velocity.x, 0.0, 15.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 15.0 * delta)
 		
 		# Turn to face the player
 		var target_pos = Vector3(player.global_position.x, global_position.y, player.global_position.z)
-		look_at(target_pos, Vector3.UP)
+		if global_position.distance_to(target_pos) > 0.1:
+			look_at(target_pos, Vector3.UP)
 
 		if can_shoot and not is_attacking:
 			shoot_spell()
+		
+		move_and_slide()
 	else:
 		# Otherwise, run standard chasing movement from BaseEnemy
 		super._physics_process(delta)
@@ -43,7 +65,7 @@ func shoot_spell() -> void:
 
 	# Wind-up delay before projectile appears
 	await get_tree().create_timer(0.4).timeout
-	if is_dead: return
+	if is_dead or is_stunned: return
 
 	# Spawn the projectile
 	if projectile_scene:
@@ -61,4 +83,5 @@ func shoot_spell() -> void:
 	# Cooldown delay
 	await get_tree().create_timer(shoot_cooldown).timeout
 	can_shoot = true
-	is_attacking = false
+	if not is_stunned:
+		is_attacking = false
