@@ -23,6 +23,7 @@ var player: Node3D = null
 @onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
 @onready var hitbox_component: HitboxComponent = get_node_or_null("HitboxComponent")
 @onready var hitbox_collision = get_node_or_null("HitboxComponent/CollisionShape3D")
+@onready var attack_indicator: Label3D = get_node_or_null("AttackIndicator")
 
 @export var is_boss: bool = false
 var boss_multiplier: float = 1.0
@@ -129,12 +130,42 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 		if not is_stunned:
 			is_attacking = false
 
+var _indicator_tween: Tween = null
+
+func show_attack_indicator() -> void:
+	if is_dead or is_stunned or not attack_indicator: return
+	
+	if _indicator_tween and _indicator_tween.is_valid():
+		_indicator_tween.kill()
+
+	var base_s = Vector3(1.5 / boss_multiplier, 1.5 / boss_multiplier, 1.5 / boss_multiplier) if is_boss else Vector3.ONE
+	attack_indicator.visible = true
+	attack_indicator.modulate = Color(1.0, 0.1, 0.1, 1.0)
+	attack_indicator.scale = base_s * 0.2
+	
+	_indicator_tween = create_tween()
+	if _indicator_tween:
+		# Initial pop-in
+		_indicator_tween.tween_property(attack_indicator, "scale", base_s * 1.5, 0.10).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_indicator_tween.tween_property(attack_indicator, "scale", base_s, 0.08)
+		# Continuous pulse loop during wind-up
+		_indicator_tween.tween_property(attack_indicator, "scale", base_s * 1.25, 0.15).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_indicator_tween.tween_property(attack_indicator, "scale", base_s * 0.95, 0.15).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_indicator_tween.set_loops()
+
+func hide_attack_indicator() -> void:
+	if _indicator_tween and _indicator_tween.is_valid():
+		_indicator_tween.kill()
+	if attack_indicator:
+		attack_indicator.visible = false
+
 func apply_stun(duration: float) -> void:
 	if is_dead: return
 	if is_boss and duration < 0.5: return # Bosses ignore short micro-stuns
 
 	is_stunned = true
 	is_attacking = false # Cancel any active attack
+	hide_attack_indicator()
 	
 	# 1. Turn off danger hitbox immediately
 	if hitbox_collision:
@@ -255,6 +286,8 @@ func attack_player():
 
 	print("Skeleton is attacking you!")
 	
+	show_attack_indicator()
+
 	# PHASE 1: WIND-UP (Start animation)
 	if anim_player:
 		if anim_player.has_animation("Rig_Medium_General/Throw"):
@@ -263,8 +296,12 @@ func attack_player():
 			anim_player.play("Rig_Medium_General/Use_Item")
 		
 	# PHASE 2: WAIT FOR STRIKE MOMENT (0.75s wind-up delay)
-	if not is_inside_tree(): return
+	if not is_inside_tree():
+		hide_attack_indicator()
+		return
 	await get_tree().create_timer(0.75).timeout
+	hide_attack_indicator()
+
 	if not is_inside_tree() or is_dead or is_stunned: return
 	
 	# PHASE 3: IMPACT! (Activate HitboxComponent collision during active strike window)
@@ -304,6 +341,7 @@ func apply_knockback(force: Vector3):
 
 func die():
 	is_dead = true
+	hide_attack_indicator()
 	print("Skeleton defeated!")
 	var col = get_node_or_null("CollisionShape3D")
 	if col:

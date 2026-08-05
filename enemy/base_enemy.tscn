@@ -56,4 +56,17 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.3, 0)
 billboard = 1
 texture = SubResource("ViewportTexture_gdqht")
 
+[node name="AttackIndicator" type="Label3D" parent="." unique_id=301020309]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.7, 0)
+visible = false
+billboard = 1
+no_depth_test = true
+render_priority = 10
+modulate = Color(1, 0, 0, 1)
+text = "!"
+font_size = 110
+outline_size = 18
+outline_color = Color(0, 0, 0, 1)
+
 [node name="AnimationPlayer" type="AnimationPlayer" parent="." unique_id=2047626455]
+

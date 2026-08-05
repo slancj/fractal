@@ -59,12 +59,16 @@ func shoot_spell() -> void:
 	is_attacking = true
 	can_shoot = false
 
+	show_attack_indicator()
+
 	# Play cast animation
 	if anim_player and anim_player.has_animation("Rig_Medium_General/Throw"):
 		anim_player.play("Rig_Medium_General/Throw")
 
 	# Wind-up delay before projectile appears
 	await get_tree().create_timer(0.4).timeout
+	hide_attack_indicator()
+
 	if is_dead or is_stunned: return
 
 	# Spawn the projectile
