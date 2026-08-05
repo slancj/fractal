@@ -6,6 +6,8 @@ const JUMP_VELOCITY = 9 # Lowered from 10.0 -> Stops jumping too high
 const GRAVITY_MULTIPLIER = 3 # Increased to 4x Earth gravity -> Heavy & snappy!
 const MOUSE_SENSITIVITY = 0.003
 
+@export var void_y: float = -10.0
+
 var max_health = 250
 var health = 250
 
@@ -176,6 +178,11 @@ func _unhandled_input(event):
 		GameManager.restart_game()
 
 func _physics_process(delta):
+	# Auto-die if player falls lower than void_y below arena
+	if global_position.y < void_y:
+		die()
+		return
+
 	if not is_on_floor():
 		var effective_gravity = gravity * GRAVITY_MULTIPLIER
 		if velocity.y < 0:
@@ -292,6 +299,7 @@ func trigger_knockback_hit():
 			var pos = area.global_position
 			AudioManager.spawn_damage_number(15, pos, "kinetic")
 			AudioManager.play_hit_sound(pos)
+			spawn_impact_decal(pos, 2.5)
 			trigger_hitstop(0.06)
 
 		var frame_tween = create_tween()
@@ -300,6 +308,22 @@ func trigger_knockback_hit():
 
 	hitbox_collision.disabled = true
 	is_knockback_attacking = false
+
+func spawn_impact_decal(pos: Vector3, size: float = 2.0):
+	if get_tree() and get_tree().current_scene:
+		var decal = Decal.new()
+		get_tree().current_scene.add_child(decal)
+		decal.global_position = Vector3(pos.x, 0.05, pos.z)
+		decal.size = Vector3(size, 1.2, size)
+		decal.modulate = Color(0.12, 0.05, 0.03, 0.75)
+		decal.distance_fade_enabled = true
+		decal.distance_fade_begin = 20.0
+		decal.distance_fade_length = 8.0
+		
+		var t = decal.create_tween()
+		t.tween_interval(15.0)
+		t.tween_property(decal, "modulate:a", 0.0, 2.0)
+		t.tween_callback(decal.queue_free)
 
 	# Cooldown delay
 	var cd = create_tween()

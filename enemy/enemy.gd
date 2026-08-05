@@ -26,6 +26,7 @@ var player: Node3D = null
 @onready var attack_indicator: Label3D = get_node_or_null("AttackIndicator")
 
 @export var is_boss: bool = false
+@export var void_y: float = -10.0
 var boss_multiplier: float = 1.0
 var _boss_stats_applied: bool = false
 
@@ -53,6 +54,46 @@ func _ready():
 		var mult = boss_multiplier if boss_multiplier > 1.0 else 5.0
 		_boss_stats_applied = false
 		apply_boss_stats(mult)
+
+	_setup_enemy_materials()
+
+func _setup_enemy_materials() -> void:
+	var outline_shader = preload("res://shaders/character_outline.gdshader")
+	var outline_mat = ShaderMaterial.new()
+	outline_mat.shader = outline_shader
+	outline_mat.set_shader_parameter("outline_color", Color(0.18, 0.03, 0.03, 1.0) if is_boss else Color(0.08, 0.05, 0.10, 1.0))
+	outline_mat.set_shader_parameter("outline_thickness", 0.012 if is_boss else 0.008)
+
+	var meshes = find_children("*", "MeshInstance3D")
+	for mesh in meshes:
+		if is_instance_valid(mesh):
+			var count = mesh.get_surface_override_material_count()
+			if count > 0:
+				for i in range(count):
+					var mat = mesh.get_surface_override_material(i)
+					if mat is StandardMaterial3D:
+						mat.rim_enabled = true
+						mat.rim = 0.8
+						mat.rim_tint = 0.6
+						if not mat.next_pass:
+							mat.next_pass = outline_mat
+			var active_mat = mesh.get_active_material(0)
+			if active_mat is StandardMaterial3D:
+				active_mat.rim_enabled = true
+				active_mat.rim = 0.8
+				active_mat.rim_tint = 0.6
+				if not active_mat.next_pass:
+					active_mat.next_pass = outline_mat
+
+	if get_node_or_null("EyeGlow") == null:
+		var eye_light = OmniLight3D.new()
+		eye_light.name = "EyeGlow"
+		eye_light.light_color = Color(1.0, 0.2, 0.1) if not is_boss else Color(1.0, 0.0, 0.3)
+		eye_light.light_energy = 1.8 if not is_boss else 4.0
+		eye_light.omni_range = 2.5 if not is_boss else 5.0
+		eye_light.shadow_enabled = false
+		eye_light.position = Vector3(0, 1.5, -0.2)
+		add_child(eye_light)
 
 func apply_boss_stats(multiplier: float = 5.0) -> void:
 	if _boss_stats_applied and boss_multiplier == multiplier:
@@ -206,8 +247,18 @@ func _set_stun_glow(enabled: bool) -> void:
 			if is_instance_valid(mesh):
 				mesh.material_override = null
 
+func check_void_death() -> bool:
+	if not is_dead and global_position.y < void_y:
+		die()
+		queue_free()
+		return true
+	return false
+
 func _physics_process(delta):
 	if is_dead or not is_inside_tree():
+		return
+
+	if check_void_death():
 		return
 
 	if not is_on_floor():

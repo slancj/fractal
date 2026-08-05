@@ -3,13 +3,40 @@
 [ext_resource type="Script" uid="uid://b0gd8hrqpvtbb" path="res://player/player.gd" id="1_oul6g"]
 [ext_resource type="Script" uid="uid://pywb3dhucgal" path="res://src/components/health_component.gd" id="2_health"]
 [ext_resource type="Script" uid="uid://bnl0rb3yr25xf" path="res://src/components/hurtbox_component.gd" id="3_hurtbox"]
+[ext_resource type="Shader" path="res://shaders/character_outline.gdshader" id="4_outline"]
+[ext_resource type="Shader" path="res://shaders/vignette.gdshader" id="5_vignette"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_outline"]
+render_priority = 0
+shader = ExtResource("4_outline")
+shader_parameter/outline_color = Color(0.08, 0.05, 0.12, 1)
+shader_parameter/outline_thickness = 0.008
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_player"]
+next_pass = SubResource("ShaderMaterial_outline")
+albedo_color = Color(0.22, 0.45, 0.85, 1)
+roughness = 0.4
+rim_enabled = true
+rim = 0.85
+rim_tint = 0.7
+emission_enabled = true
+emission = Color(0.15, 0.35, 0.75, 1)
+emission_energy_multiplier = 0.4
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_gv5m4"]
+material = SubResource("StandardMaterial3D_player")
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_f3sb7"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_f3sb7"]
 size = Vector3(2, 1.5, 2.5)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vignette"]
+shader = ExtResource("5_vignette")
+shader_parameter/vignette_color = Color(0.02, 0.01, 0.05, 1)
+shader_parameter/outer_radius = 0.85
+shader_parameter/inner_radius = 0.35
+shader_parameter/opacity = 0.30
 
 [node name="Player" type="CharacterBody3D" unique_id=2026201867]
 script = ExtResource("1_oul6g")
@@ -27,6 +54,7 @@ team = "player"
 shape = SubResource("CapsuleShape3D_f3sb7")
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1234692610]
+visible = false
 mesh = SubResource("CapsuleMesh_gv5m4")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=256545042]
@@ -43,6 +71,16 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, -1.5)
 shape = SubResource("BoxShape3D_f3sb7")
 
 [node name="HUD" type="CanvasLayer" parent="." unique_id=1382927159]
+
+[node name="VignetteOverlay" type="ColorRect" parent="HUD" unique_id=987654321]
+visible = false
+material = SubResource("ShaderMaterial_vignette")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 
 [node name="HealthBar" type="ProgressBar" parent="HUD" unique_id=1589676003]
 offset_left = 30.0

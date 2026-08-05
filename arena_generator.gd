@@ -43,9 +43,9 @@ extends Node3D
 @export var chair_scene: PackedScene = preload("res://assets/gltf/chair.gltf")
 
 @export_group("Arena Settings")
-@export var width: int = 24          # 24 tiles wide (48 meters)
-@export var depth: int = 24          # 24 tiles deep (48 meters)
-@export var tile_size: float = 2.0    # 2x2 meter tiles
+@export var width: int = 48          
+@export var depth: int = 48          
+@export var tile_size: float = 2.0    
 
 # ==============================================================================
 # MAIN GENERATION LOGIC
@@ -161,7 +161,7 @@ func _spawn_perimeter_wall(x: int, z: int, pos: Vector3, is_w: bool, is_e: bool,
 		# 4. MOUNT WALL TORCHES & BANNERS
 		if (x % 3 == 0 or z % 3 == 0) and torch_scene:
 			var torch = _instantiate_node(torch_scene, pos + Vector3(0, 1.4, 0), rot)
-			_add_fire_light(torch, Color(1.0, 0.6, 0.2), 3.0, 10.0, true)
+			_add_fire_light(torch, Color(1.0, 0.6, 0.2), 1.2, 7.0, false)
 
 		elif rand_val > 0.70 and banner_red:
 			_instantiate_node(banner_red, pos + Vector3(0, 1.2, 0), rot)
@@ -186,7 +186,7 @@ func _spawn_grand_centerpiece(offset_x: float, offset_z: float, cx: int, cz: int
 	var candle_offsets = [Vector3(-1.8, 0, -1.8), Vector3(1.8, 0, -1.8), Vector3(-1.8, 0, 1.8), Vector3(1.8, 0, 1.8)]
 	for c_off in candle_offsets:
 		var candle = _instantiate_node(candle_triple, center_pos + c_off, randf_range(0, 360))
-		_add_fire_light(candle, Color(1.0, 0.7, 0.3), 2.0, 6.0, false)
+		_add_fire_light(candle, Color(1.0, 0.7, 0.3), 0.8, 4.5, false)
 
 func _spawn_corner_nooks(offset_x: float, offset_z: float) -> void:
 	# NOOK 1: THE ARMORY (North-West)
@@ -220,19 +220,58 @@ func _spawn_scattered_cover(pos: Vector3) -> void:
 	if choice:
 		_instantiate_node(choice, pos, randi_range(0, 3) * 90)
 
-func _add_fire_light(parent: Node3D, color: Color, energy: float, light_range: float, shadows: bool) -> void:
+func _add_fire_light(parent: Node3D, color: Color, energy: float, light_range: float, shadows: bool = false) -> void:
 	if not parent: return
 	var light = OmniLight3D.new()
+	light.set_script(preload("res://torch_flicker.gd"))
+	light.set("base_energy", energy)
 	light.light_color = color
 	light.light_energy = energy
 	light.omni_range = light_range
-	light.shadow_enabled = shadows
+	light.shadow_enabled = false
 	parent.add_child(light)
 
-func _instantiate_node(scene: PackedScene, pos: Vector3, rot_y: float) -> Node3D:
+	# Ground scorch/soot decal below light sources
+	var decal_pos = Vector3(parent.global_position.x, 0.05, parent.global_position.z)
+	_spawn_scorch_decal(decal_pos, randf_range(1.2, 2.0), Color(0.08, 0.05, 0.03, 0.55))
+
+func _instantiate_node(scene: PackedScene, pos: Vector3, rot_y: float, allow_variation: bool = true) -> Node3D:
 	if not scene: return null
 	var inst = scene.instantiate() as Node3D
 	add_child(inst)
 	inst.position = pos
 	inst.rotation_degrees.y = rot_y
+	
+	if allow_variation:
+		_apply_instance_variation(inst)
+		
 	return inst
+
+func _apply_instance_variation(node: Node3D) -> void:
+	if not node: return
+	# Slight scale jitter for natural variation
+	var s_xz = randf_range(0.92, 1.08)
+	var s_y = randf_range(0.95, 1.05)
+	node.scale *= Vector3(s_xz, s_y, s_xz)
+	
+	# Material color tint variation across repeated objects
+	var meshes = node.find_children("*", "MeshInstance3D")
+	if meshes.size() > 0 and randf() < 0.65:
+		var tint = Color(randf_range(0.90, 1.05), randf_range(0.90, 1.05), randf_range(0.90, 1.05))
+		for mesh in meshes:
+			if is_instance_valid(mesh):
+				var mat = mesh.get_active_material(0)
+				if mat is StandardMaterial3D:
+					var new_mat = mat.duplicate() as StandardMaterial3D
+					new_mat.albedo_color *= tint
+					mesh.material_override = new_mat
+
+func _spawn_scorch_decal(pos: Vector3, size_xz: float = 1.6, modulate_color: Color = Color(0.06, 0.04, 0.04, 0.65)) -> void:
+	var decal = Decal.new()
+	add_child(decal)
+	decal.position = pos
+	decal.size = Vector3(size_xz, 1.2, size_xz)
+	decal.modulate = modulate_color
+	decal.distance_fade_enabled = true
+	decal.distance_fade_begin = 25.0
+	decal.distance_fade_length = 10.0

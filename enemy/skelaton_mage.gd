@@ -12,6 +12,9 @@ func _ready() -> void:
 	super._ready()
 
 func _physics_process(delta: float) -> void:
+	if check_void_death():
+		return
+
 	if is_dead or not player:
 		super._physics_process(delta)
 		return
