@@ -2,8 +2,8 @@ extends CharacterBody3D
 
 # --- STATS ---
 const SPEED = 7.0
-const JUMP_VELOCITY = 9 # Lowered from 10.0 -> Stops jumping too high
-const GRAVITY_MULTIPLIER = 3 # Increased to 4x Earth gravity -> Heavy & snappy!
+const JUMP_VELOCITY = 10 # Lowered from 10.0 -> Stops jumping too high
+const GRAVITY_MULTIPLIER = 2.9# 
 const MOUSE_SENSITIVITY = 0.003
 
 @export var void_y: float = -10.0
@@ -16,19 +16,22 @@ var is_attacking = false
 var attack_damage = 25
 var attack_queued = false # Remembers clicks if you click fast!
 
-# --- DOUBLE JUMP ---
+# --- DOUBLE JUMP & JUMP BUFFERING ---
 var jump_count = 0
 const MAX_JUMPS = 2
+const JUMP_BUFFER_TIME = 0.15
+var jump_buffer_timer = 0.0
 
 # --- SEPARATE COOLDOWNS FOR DODGE & LUNGE ---
 var is_dodging = false
+var is_invincible = false
 var dodge_cooldown = false
 
 var is_lunging = false
 var lunge_cooldown = false
 
-const DODGE_SPEED = 20.0
-const LUNGE_SPEED = 22.0
+const DODGE_SPEED = 15.0
+const LUNGE_SPEED = 16.5
 
 # --- GUARD & PARRIES (Right Mouse Button) ---
 var is_guarding = false
@@ -50,6 +53,7 @@ var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 @onready var hitbox_collision = $AttackHitbox/CollisionShape3D
 @onready var health_bar = $HUD/HealthBar
 @onready var damage_overlay = $HUD/DamageOverlay
+@onready var fps_label = get_node_or_null("HUD/FPSLabel")
 @onready var health_component: HealthComponent = get_node_or_null("HealthComponent")
 @onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
 
@@ -69,6 +73,10 @@ func _ready():
 		
 	health_bar.max_value = max_health
 	health_bar.value = health
+
+func _process(_delta):
+	if fps_label:
+		fps_label.text = "FPS: %d" % Engine.get_frames_per_second()
 
 func _on_health_changed(current: float, maximum: float) -> void:
 	health = current
@@ -90,13 +98,18 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 				health_bar.value = health_component.current_health
 				health = health_component.current_health
 			
-			# 2. Reflect 50% damage back to attacker & apply 1.0s Golden Stun!
+			# 2. Reflect 50% damage back to attacker & apply Instant Guaranteed Stagger Break!
 			if attacker and is_instance_valid(attacker):
 				var reflected_damage = damage_amount * 0.5
 				if attacker.has_method("take_damage"):
 					attacker.take_damage(reflected_damage)
-				if attacker.has_method("apply_stun"):
-					attacker.apply_stun(1.0)
+				
+				# Parry = Guaranteed Instant Stagger Break!
+				if "stagger_max" in attacker and "stagger_resistance" in attacker and attacker.has_method("take_stagger_damage"):
+					attacker.take_stagger_damage(attacker.stagger_max * attacker.stagger_resistance, self)
+				elif attacker.has_method("apply_stun"):
+					attacker.apply_stun(1.5)
+					
 				var pos = attacker.global_position if "global_position" in attacker else global_position
 				AudioManager.spawn_damage_number(reflected_damage, pos, "crit")
 
@@ -191,10 +204,25 @@ func _physics_process(delta):
 	else:
 		jump_count = 0
 
-	# DOUBLE JUMP
-	if Input.is_action_just_pressed("jump") and jump_count < MAX_JUMPS:
+	# --- JUMP BUFFERING & CONTINUOUS HOLD JUMP ---
+	if Input.is_action_just_pressed("jump"):
+		jump_buffer_timer = JUMP_BUFFER_TIME
+
+	if is_on_floor() and Input.is_action_pressed("jump"):
 		velocity.y = JUMP_VELOCITY
-		jump_count += 1
+		jump_count = 1
+		jump_buffer_timer = 0.0
+	elif jump_buffer_timer > 0.0:
+		if is_on_floor():
+			velocity.y = JUMP_VELOCITY
+			jump_count = 1
+			jump_buffer_timer = 0.0
+		elif Input.is_action_just_pressed("jump") and jump_count < MAX_JUMPS:
+			velocity.y = JUMP_VELOCITY
+			jump_count += 1
+			jump_buffer_timer = 0.0
+		else:
+			jump_buffer_timer -= delta
 
 	# --- GUARD MECHANIC (Right Mouse Button) ---
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not is_attacking and not is_knockback_attacking:
@@ -284,11 +312,31 @@ func trigger_knockback_hit():
 				horiz_dir.y = 0.0
 			horiz_dir = horiz_dir.normalized()
 
-			# Strong horizontal blast (40.0) + snappy vertical launch velocity (11.0 m/s = ~3m launch height)
-			var knockback_vec = Vector3(horiz_dir.x * 40.0, 11.0, horiz_dir.z * 40.0)
+			# Heavy horizontal blast (60.0) + snappy vertical launch velocity (12.0 m/s)
+			var knockback_vec = Vector3(horiz_dir.x * 60.0, 12.0, horiz_dir.z * 60.0)
 
-			# Deal 15 damage + tuned knockback
-			area.take_hit(15.0, knockback_vec, self)
+			var target_is_airborne = false
+			if target_parent and target_parent is CharacterBody3D and not target_parent.is_on_floor():
+				target_is_airborne = true
+			elif "global_position" in area and area.global_position.y > 0.8:
+				target_is_airborne = true
+
+			var damage_val = 26 if target_is_airborne else 15
+			var stagger_val = 0.0 # F-key Heavy Knockback Strike deals pure knockback, no stagger damage!
+			var strike_type = "air_juggle" if target_is_airborne else "kinetic"
+
+			var target_is_staggered = false
+			if target_parent and "is_staggered" in target_parent and target_parent.is_staggered:
+				target_is_staggered = true
+			elif "is_staggered" in area and area.is_staggered:
+				target_is_staggered = true
+
+			if target_is_staggered:
+				damage_val = int(damage_val * 2.0)
+				strike_type = "stagger_crit"
+
+			# Deal damage + tuned knockback + heavy stagger damage
+			area.take_hit(damage_val, knockback_vec, self, stagger_val)
 			
 			# Apply 1.2s Golden Stun to enemy
 			if target_parent != null and target_parent.has_method("apply_stun"):
@@ -297,10 +345,10 @@ func trigger_knockback_hit():
 				area.get_parent().apply_stun(1.2)
 			
 			var pos = area.global_position
-			AudioManager.spawn_damage_number(15, pos, "kinetic")
+			AudioManager.spawn_damage_number(damage_val, pos, strike_type)
 			AudioManager.play_hit_sound(pos)
 			spawn_impact_decal(pos, 2.5)
-			trigger_hitstop(0.06)
+			trigger_hitstop(0.08 if (target_is_airborne or target_is_staggered) else 0.06)
 
 		var frame_tween = create_tween()
 		frame_tween.tween_interval(0.01)
@@ -308,6 +356,12 @@ func trigger_knockback_hit():
 
 	hitbox_collision.disabled = true
 	is_knockback_attacking = false
+
+	# Cooldown timer starts after attack finishes (whether hit or miss)
+	var cd = create_tween()
+	cd.tween_interval(KNOCKBACK_COOLDOWN_TIME)
+	await cd.finished
+	knockback_cooldown = false
 
 func spawn_impact_decal(pos: Vector3, size: float = 2.0):
 	if get_tree() and get_tree().current_scene:
@@ -324,12 +378,6 @@ func spawn_impact_decal(pos: Vector3, size: float = 2.0):
 		t.tween_interval(15.0)
 		t.tween_property(decal, "modulate:a", 0.0, 2.0)
 		t.tween_callback(decal.queue_free)
-
-	# Cooldown delay
-	var cd = create_tween()
-	cd.tween_interval(KNOCKBACK_COOLDOWN_TIME)
-	await cd.finished
-	knockback_cooldown = false
 
 func attack():
 	is_attacking = true
@@ -358,34 +406,84 @@ func attack():
 				hit_targets.append(target.get_parent())
 			
 			var current_speed = velocity.length()
-			var speed_multiplier = clamp(current_speed / SPEED, 1.0, 3.0)
+			var speed_ratio = current_speed / SPEED
 			var is_falling = not is_on_floor() and velocity.y < 0
+
+			# Target states
+			var target_node = target.get_parent() if target is HurtboxComponent else target
+			var target_is_airborne = false
+			if target_node:
+				if target_node is CharacterBody3D and not target_node.is_on_floor():
+					target_is_airborne = true
+				elif "global_position" in target_node and target_node.global_position.y > 0.8:
+					target_is_airborne = true
+
+			var target_is_staggered = false
+			if target_node and "is_staggered" in target_node and target_node.is_staggered:
+				target_is_staggered = true
+
+			# 1. HP Damage Multiplier (Capped for speed so fast hits don't deal insane HP damage)
+			var damage_mult = clamp(speed_ratio, 1.0, 1.35)
 			if is_falling:
-				speed_multiplier *= 1.5
+				damage_mult *= 1.35
+			if target_is_airborne:
+				damage_mult *= 1.50 # Airborne juggle bonus
+			if target_is_staggered:
+				damage_mult *= 2.0  # 2.0x Staggered vulnerability bonus!
 				
-			var final_damage = int(attack_damage * speed_multiplier)
+			var final_damage = int(attack_damage * damage_mult)
+
+			# 2. Strike Type classification
+			var is_kinetic_hit = speed_ratio >= 1.6
 			var strike_type = "normal"
-			if speed_multiplier >= 2.0:
+			if target_is_staggered:
+				strike_type = "stagger_crit"
+			elif target_is_airborne:
+				strike_type = "air_juggle"
+			elif is_kinetic_hit:
 				strike_type = "kinetic"
 			elif is_falling:
 				strike_type = "crit"
-				
-			var knock_force = clamp(25.0 * speed_multiplier, 25.0, 50.0)
+
+			# 3. Decoupled Stagger & Knockback (HIGH SPEED = HUGE KNOCKBACK & STAGGER!)
+			var final_stagger = 15.0
+			if target_is_airborne:
+				final_stagger = 25.0
+			if is_kinetic_hit:
+				final_stagger = max(final_stagger, 35.0 * speed_ratio) # High-speed momentum transfers into heavy stagger!
+
+			# High speed momentum produces massive horizontal blast force!
+			var knock_force = clamp(35.0 * (speed_ratio * 2.0 if is_kinetic_hit else speed_ratio), 25.0, 100.0)
 			var knock_dir = -transform.basis.z.normalized()
 			
-			if target is HurtboxComponent:
-				target.take_hit(final_damage, knock_dir * knock_force, self)
+			var up_pop = 5.0
+			if target_is_staggered:
+				up_pop = 8.5
+			elif target_is_airborne:
+				up_pop = 7.5
+			elif is_kinetic_hit:
+				up_pop = 8.0 # High-speed kinetic hits pop enemies up & back!
+			elif strike_type == "crit":
+				up_pop = 6.5
+				
+			var h_mult = 1.0 if is_kinetic_hit else (0.6 if (target_is_airborne or target_is_staggered) else 1.0)
+			var knock_vec = Vector3(knock_dir.x * knock_force * h_mult, up_pop, knock_dir.z * knock_force * h_mult)
 			
-			var target_node = target.get_parent() if target is HurtboxComponent else target
+			if target is HurtboxComponent:
+				target.take_hit(final_damage, knock_vec, self, final_stagger)
+			
 			if target_node and target_node.has_method("apply_stun"):
-				if strike_type in ["kinetic", "crit"] or speed_multiplier >= 1.8:
+				if strike_type in ["kinetic", "crit", "air_juggle"] or is_kinetic_hit:
 					target_node.apply_stun(0.4)
 			
 			var pos = target.global_position if "global_position" in target else global_position
 			AudioManager.spawn_damage_number(final_damage, pos, strike_type)
 			AudioManager.play_hit_sound(pos)
 			
-			if speed_multiplier >= 1.8:
+			if target_is_airborne:
+				shake_camera(0.22, 0.15)
+				trigger_hitstop(0.08)
+			elif is_kinetic_hit:
 				shake_camera(0.20, 0.12)
 				trigger_hitstop(0.08)
 			else:
@@ -420,8 +518,13 @@ func shake_camera(duration: float = 0.20, intensity: float = 0.12):
 	shake_tween.tween_property(camera, "position", base_pos, step_time)
 
 func take_damage(amount):
+	if is_invincible:
+		return
 	if health_component:
 		health_component.take_damage(amount)
+
+func on_dodge_success(_attacker: Node = null):
+	print("Clean Dodge! Dodged incoming attack with i-frames.")
 
 func die():
 	set_physics_process(false)
@@ -438,6 +541,7 @@ func trigger_hitstop(duration: float = 0.04):
 # 1. WASD DODGE ROLL (Shift)
 func trigger_dodge(input_dir: Vector2):
 	is_dodging = true
+	is_invincible = true
 	dodge_cooldown = true
 	
 	var dodge_dir = Vector3.ZERO
@@ -456,6 +560,7 @@ func trigger_dodge(input_dir: Vector2):
 	t.tween_interval(0.15)
 	await t.finished
 	is_dodging = false
+	is_invincible = false
 	
 	var cd = create_tween()
 	cd.tween_interval(0.3)

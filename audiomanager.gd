@@ -88,7 +88,19 @@ func play_hit_sound(hit_position: Vector3):
 func spawn_damage_number(amount: int, hit_pos: Vector3, strike_type: String = "normal"):
 	var label = Label3D.new()
 	
-	if strike_type == "kinetic":
+	if strike_type == "stagger_break":
+		label.text = "STAGGER BREAK!"
+		label.font_size = 82
+		label.modulate = Color(1.0, 0.75, 0.1) # Vibrant Amber Gold
+	elif strike_type == "stagger_crit":
+		label.text = "STAGGER CRIT! " + str(amount)
+		label.font_size = 76
+		label.modulate = Color(1.0, 0.5, 0.15) # Fiery Orange
+	elif strike_type == "air_juggle":
+		label.text = "AIR JUGGLE! " + str(amount)
+		label.font_size = 72
+		label.modulate = Color(0.2, 0.95, 1.0) # Electric Cyan Blue
+	elif strike_type == "kinetic":
 		label.text = "KINETIC! " + str(amount)
 		label.font_size = 72
 		label.modulate = Color(1.0, 0.4, 0.0)  # Fiery Orange / Magenta
@@ -101,16 +113,16 @@ func spawn_damage_number(amount: int, hit_pos: Vector3, strike_type: String = "n
 		label.font_size = 48
 		label.modulate = Color(1.0, 0.2, 0.2)  # Red
 
-	label.outline_size = 12
+	label.outline_size = 14
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 
 	get_tree().current_scene.add_child(label)
 	label.global_position = hit_pos + Vector3(randf_range(-0.3, 0.3), 1.2, randf_range(-0.3, 0.3))
 
-	var float_height = 1.6 if strike_type != "normal" else 1.0
+	var float_height = 1.8 if strike_type in ["stagger_break", "stagger_crit", "air_juggle", "kinetic"] else 1.0
 	var tween = label.create_tween().set_parallel(true)
-	tween.tween_property(label, "global_position:y", label.global_position.y + float_height, 0.5)
-	tween.tween_property(label, "modulate:a", 0.0, 0.5)
+	tween.tween_property(label, "global_position:y", label.global_position.y + float_height, 0.6)
+	tween.tween_property(label, "modulate:a", 0.0, 0.6)
 
 	await tween.finished
 	label.queue_free()

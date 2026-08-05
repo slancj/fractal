@@ -9,6 +9,8 @@ var can_shoot: bool = true
 func _ready() -> void:
 	health = 60       # Mages have lower health
 	max_health = 60
+	stagger_max = 97.5 # High threshold: hard to interrupt casting despite low HP!
+	stagger_decay_rate = 40.0 # Faster decay rate
 	super._ready()
 
 func _physics_process(delta: float) -> void:

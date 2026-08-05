@@ -18,12 +18,26 @@ var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 var player: Node3D = null
 
 @onready var health_bar = $SubViewport/ProgressBar
+@onready var stagger_bar: ProgressBar = get_node_or_null("SubViewport/StaggerBar")
 @onready var anim_player = $AnimationPlayer
 @onready var health_component: HealthComponent = get_node_or_null("HealthComponent")
 @onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
 @onready var hitbox_component: HitboxComponent = get_node_or_null("HitboxComponent")
 @onready var hitbox_collision = get_node_or_null("HitboxComponent/CollisionShape3D")
 @onready var attack_indicator: Label3D = get_node_or_null("AttackIndicator")
+@onready var stagger_indicator: Label3D = get_node_or_null("StaggerIndicator")
+
+# --- STAGGER METER SETTINGS ---
+@export var stagger_max: float = 75.0
+@export var stagger_decay_rate: float = 30.0
+@export var stagger_grace_period: float = 1.5
+@export var stagger_break_duration: float = 3.0
+
+var stagger: float = 0.0
+var stagger_resistance: float = 1.0  # multiplier, increases by 1.5x after each break
+var time_since_last_stagger_hit: float = 0.0
+var is_staggered: bool = false
+var _stagger_tween: Tween = null
 
 @export var is_boss: bool = false
 @export var void_y: float = -10.0
@@ -46,6 +60,11 @@ func _ready():
 	if health_bar:
 		health_bar.max_value = max_health
 		health_bar.value = health
+
+	if stagger_bar:
+		_setup_stagger_bar_style()
+		stagger_bar.max_value = stagger_max
+		stagger_bar.value = stagger
 
 	if is_inside_tree():
 		player = get_tree().get_first_node_in_group("player")
@@ -129,6 +148,10 @@ func apply_boss_stats(multiplier: float = 5.0) -> void:
 	if health_bar:
 		health_bar.max_value = max_health
 		health_bar.value = health
+
+	stagger_max *= multiplier
+	if stagger_bar:
+		stagger_bar.max_value = stagger_max
 		
 	# 3. Scale Damage
 	var hitbox_comp = find_child("*Hitbox*", true, false)
@@ -147,7 +170,7 @@ func _on_health_changed(current: float, maximum: float) -> void:
 func _on_died() -> void:
 	die()
 
-func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null) -> void:
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null, stagger_damage: float = 0.0) -> void:
 	if knockback_vec != Vector3.ZERO:
 		apply_knockback(knockback_vec)
 	flash_hit()
@@ -157,9 +180,12 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 		if global_position.distance_to(target_pos) > 0.1:
 			look_at(target_pos, Vector3.UP)
 	
-	print("Skeleton hit via component! Remaining Health: ", health)
+	var actual_stagger = stagger_damage if stagger_damage > 0.0 else damage_amount
+	take_stagger_damage(actual_stagger, attacker)
+
+	print("Skeleton hit via component! Health: ", health, " | Stagger: ", stagger, "/", stagger_max)
 	
-	if health > 0 and not is_stunned:
+	if health > 0 and not is_stunned and not is_staggered:
 		is_attacking = true
 		if anim_player:
 			if anim_player.has_animation("Rig_Medium_General/Hit_A"):
@@ -168,7 +194,7 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 				anim_player.play("Rig_Medium_General/Hit_B")
 		if not is_inside_tree(): return
 		await get_tree().create_timer(0.4).timeout
-		if not is_stunned:
+		if not is_stunned and not is_staggered:
 			is_attacking = false
 
 var _indicator_tween: Tween = null
@@ -199,6 +225,90 @@ func hide_attack_indicator() -> void:
 		_indicator_tween.kill()
 	if attack_indicator:
 		attack_indicator.visible = false
+
+func take_stagger_damage(amount: float, attacker: Node = null) -> void:
+	if is_staggered or is_dead:
+		return
+		
+	var actual_amount = amount / stagger_resistance
+	stagger = min(stagger_max, stagger + actual_amount)
+	time_since_last_stagger_hit = 0.0
+	_update_stagger_bar()
+	
+	if stagger >= stagger_max:
+		break_stagger(attacker)
+
+func break_stagger(_attacker: Node = null) -> void:
+	if is_dead: return
+	is_staggered = true
+	stagger = 0.0
+	stagger_resistance *= 1.5 # Diminishing returns: 1.5x harder to break next time!
+	_update_stagger_bar()
+	
+	# Spawn visual feedback
+	var text_pos = global_position + Vector3(0, 2.2, 0)
+	if AudioManager and AudioManager.has_method("spawn_damage_number"):
+		AudioManager.spawn_damage_number(0, text_pos, "stagger_break")
+	
+	show_stagger_indicator()
+	
+	# Apply stun duration & golden/amber break glow
+	apply_stun(stagger_break_duration)
+	
+	if not is_inside_tree(): return
+	await get_tree().create_timer(stagger_break_duration).timeout
+	
+	is_staggered = false
+	hide_stagger_indicator()
+
+func _update_stagger_bar() -> void:
+	if stagger_bar:
+		stagger_bar.max_value = stagger_max
+		stagger_bar.value = stagger
+
+func _setup_stagger_bar_style() -> void:
+	if not stagger_bar: return
+	var fill_sb = StyleBoxFlat.new()
+	fill_sb.bg_color = Color(1.0, 0.65, 0.1) # Amber / Gold fill
+	fill_sb.corner_radius_top_left = 3
+	fill_sb.corner_radius_top_right = 3
+	fill_sb.corner_radius_bottom_left = 3
+	fill_sb.corner_radius_bottom_right = 3
+	
+	var bg_sb = StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.12, 0.12, 0.15, 0.85) # Slate background
+	bg_sb.corner_radius_top_left = 3
+	bg_sb.corner_radius_top_right = 3
+	bg_sb.corner_radius_bottom_left = 3
+	bg_sb.corner_radius_bottom_right = 3
+
+	stagger_bar.add_theme_stylebox_override("fill", fill_sb)
+	stagger_bar.add_theme_stylebox_override("background", bg_sb)
+
+var _stagger_indicator_tween: Tween = null
+
+func show_stagger_indicator() -> void:
+	if is_dead or not stagger_indicator: return
+	if _stagger_indicator_tween and _stagger_indicator_tween.is_valid():
+		_stagger_indicator_tween.kill()
+		
+	var base_s = Vector3(1.2 / boss_multiplier, 1.2 / boss_multiplier, 1.2 / boss_multiplier) if is_boss else Vector3.ONE
+	stagger_indicator.visible = true
+	stagger_indicator.scale = base_s * 0.2
+	
+	_stagger_indicator_tween = create_tween()
+	if _stagger_indicator_tween:
+		_stagger_indicator_tween.tween_property(stagger_indicator, "scale", base_s * 1.4, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_stagger_indicator_tween.tween_property(stagger_indicator, "scale", base_s, 0.08)
+		_stagger_indicator_tween.tween_property(stagger_indicator, "scale", base_s * 1.15, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_stagger_indicator_tween.tween_property(stagger_indicator, "scale", base_s * 0.95, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_stagger_indicator_tween.set_loops()
+
+func hide_stagger_indicator() -> void:
+	if _stagger_indicator_tween and _stagger_indicator_tween.is_valid():
+		_stagger_indicator_tween.kill()
+	if stagger_indicator:
+		stagger_indicator.visible = false
 
 func apply_stun(duration: float) -> void:
 	if is_dead: return
@@ -260,6 +370,12 @@ func _physics_process(delta):
 
 	if check_void_death():
 		return
+
+	# --- STAGGER DECAY PROCESS ---
+	time_since_last_stagger_hit += delta
+	if time_since_last_stagger_hit > stagger_grace_period and not is_staggered and stagger > 0.0:
+		stagger = max(0.0, stagger - (stagger_decay_rate * delta))
+		_update_stagger_bar()
 
 	if not is_on_floor():
 		var grav_mult = 2.2 if velocity.y < 0 else 1.8
@@ -393,6 +509,7 @@ func apply_knockback(force: Vector3):
 func die():
 	is_dead = true
 	hide_attack_indicator()
+	hide_stagger_indicator()
 	print("Skeleton defeated!")
 	var col = get_node_or_null("CollisionShape3D")
 	if col:

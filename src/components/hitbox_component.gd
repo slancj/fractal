@@ -2,6 +2,7 @@ class_name HitboxComponent
 extends Area3D
 
 @export var damage: float = 25.0
+@export var stagger_damage: float = 15.0
 @export var knockback_strength: float = 15.0
 @export var team: String = "enemy"
 
@@ -20,4 +21,4 @@ func _on_area_entered(area: Area3D) -> void:
 			return
 
 		var knockback_dir = (hurtbox.global_position - global_position).normalized()
-		hurtbox.take_hit(damage, knockback_dir * knockback_strength, get_parent())
+		hurtbox.take_hit(damage, knockback_dir * knockback_strength, get_parent(), stagger_damage)
