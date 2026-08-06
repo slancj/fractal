@@ -45,7 +45,13 @@ var knockback_cooldown = false
 const KNOCKBACK_FORCE = 60.0
 const KNOCKBACK_COOLDOWN_TIME = 1.2
 
+# --- FALL SMASH (PLUNGING RADIAL SLAM) ---
+var peak_air_y: float = 0.0
+var is_fall_smashing: bool = false
+const FALL_SMASH_MIN_HEIGHT: float = 2.8
+
 var shake_tween: Tween = null
+var hit_knockback: Vector3 = Vector3.ZERO
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var camera = $Camera3D
@@ -88,7 +94,7 @@ func _on_health_changed(current: float, maximum: float) -> void:
 func _on_died() -> void:
 	die()
 
-func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null) -> void:
+func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: Node = null, _stagger_damage: float = 0.0) -> void:
 	if is_guarding:
 		if guard_timer <= PERFECT_GUARD_WINDOW:
 			# --- PERFECT GUARD / PARRY ---
@@ -135,7 +141,11 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 	else:
 		# UNBLOCKED HIT
 		if knockback_vec != Vector3.ZERO:
-			velocity += knockback_vec
+			hit_knockback = Vector3(knockback_vec.x, 0.0, knockback_vec.z)
+			velocity.x = knockback_vec.x
+			velocity.z = knockback_vec.z
+			if knockback_vec.y > 0.0:
+				velocity.y = knockback_vec.y
 		flash_damage_overlay()
 
 func flash_damage_overlay():
@@ -197,11 +207,19 @@ func _physics_process(delta):
 		return
 
 	if not is_on_floor():
+		peak_air_y = max(peak_air_y, global_position.y)
 		var effective_gravity = gravity * GRAVITY_MULTIPLIER
 		if velocity.y < 0:
 			effective_gravity *= 1.5
-		velocity.y -= effective_gravity * delta
+		
+		if is_fall_smashing:
+			velocity.y = -35.0 # Plunge downward rapidly towards impact!
+		else:
+			velocity.y -= effective_gravity * delta
 	else:
+		if is_fall_smashing:
+			execute_ground_impact_smash()
+		peak_air_y = global_position.y
 		jump_count = 0
 
 	# --- JUMP BUFFERING & CONTINUOUS HOLD JUMP ---
@@ -240,7 +258,10 @@ func _physics_process(delta):
 		trigger_knockback_hit()
 
 	if Input.is_action_just_pressed("attack") and not is_guarding:
-		if not is_attacking:
+		var fall_dist = max(0.0, peak_air_y - global_position.y)
+		if not is_on_floor() and velocity.y < 0 and fall_dist >= FALL_SMASH_MIN_HEIGHT and not is_fall_smashing:
+			trigger_fall_smash()
+		elif not is_attacking:
 			attack()
 		else:
 			attack_queued = true
@@ -255,20 +276,60 @@ func _physics_process(delta):
 	if Input.is_key_pressed(KEY_E) and not lunge_cooldown:
 		camera_forward_lunge()
 
-	# Normal WASD Movement & Snappy Responsiveness
-	if not is_dodging and not is_lunging:
-		var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-		
-		# Slow down movement speed while holding guard
-		var current_speed = SPEED * GUARD_SPEED_MULT if is_guarding else SPEED
-		var target_vel_x = direction.x * current_speed if direction else 0.0
-		var target_vel_z = direction.z * current_speed if direction else 0.0
-		
-		var decel_rate = 80.0 * delta
-		velocity.x = move_toward(velocity.x, target_vel_x, decel_rate)
-		velocity.z = move_toward(velocity.z, target_vel_z, decel_rate)
+	# Handle hit knockback decay so WASD doesn't cancel hit impact
+	if hit_knockback.length() > 0.5:
+		hit_knockback = hit_knockback.lerp(Vector3.ZERO, 15.0 * delta)
+		velocity.x = hit_knockback.x
+		velocity.z = hit_knockback.z
+	else:
+		hit_knockback = Vector3.ZERO
+		# Normal WASD Movement & Snappy Responsiveness
+		if not is_dodging and not is_lunging:
+			var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+			
+			# Slow down movement speed while holding guard
+			var current_speed = SPEED * GUARD_SPEED_MULT if is_guarding else SPEED
+			var target_vel_x = direction.x * current_speed if direction else 0.0
+			var target_vel_z = direction.z * current_speed if direction else 0.0
+			
+			var decel_rate = 80.0 * delta
+			velocity.x = move_toward(velocity.x, target_vel_x, decel_rate)
+			velocity.z = move_toward(velocity.z, target_vel_z, decel_rate)
 
 	move_and_slide()
+
+# --- AIM-BASED TARGET SELECTION ---
+func get_best_target(overlapping_areas: Array, already_hit: Array = []) -> HurtboxComponent:
+	var camera_forward = -camera.global_transform.basis.z.normalized()
+	var best_target: HurtboxComponent = null
+	var best_score: float = -999.0
+	const MIN_DOT_THRESHOLD: float = 0.0 # Reject targets behind camera or completely off-screen
+
+	for area in overlapping_areas:
+		if not area is HurtboxComponent:
+			continue
+		var target_parent = area.get_parent()
+		if area in already_hit or (target_parent != null and target_parent in already_hit):
+			continue
+
+		var target_pos = area.global_position
+		var to_target = (target_pos - camera.global_position)
+		var dist = to_target.length()
+		if dist < 0.001:
+			continue
+		to_target = to_target.normalized()
+		
+		var dot = camera_forward.dot(to_target)
+		if dot < MIN_DOT_THRESHOLD:
+			continue
+
+		# Primary weight: camera angle alignment (dot product). Secondary tiebreaker: distance (prefer closer targets)
+		var score = dot - (dist * 0.02)
+		if score > best_score:
+			best_score = score
+			best_target = area
+
+	return best_target
 
 # --- HEAVY KNOCKBACK HIT EXECUTION ('F' KEY) ---
 func trigger_knockback_hit():
@@ -290,17 +351,16 @@ func trigger_knockback_hit():
 	# Active hit window loop to catch physics collisions across frames
 	while timer < hit_duration:
 		timer += get_process_delta_time()
-		var targets = []
+		var candidate_areas = []
 		for area in attack_hitbox.get_overlapping_areas():
 			if area is HurtboxComponent:
 				if area.get_parent() == self or area == hurtbox_component or area.team == "player":
 					continue
-				targets.append(area)
+				candidate_areas.append(area)
 		
-		for area in targets:
+		var area = get_best_target(candidate_areas, hit_targets)
+		if area != null:
 			var target_parent = area.get_parent()
-			if area in hit_targets or (target_parent != null and target_parent in hit_targets):
-				continue
 			hit_targets.append(area)
 			if target_parent != null:
 				hit_targets.append(target_parent)
@@ -349,6 +409,10 @@ func trigger_knockback_hit():
 			AudioManager.play_hit_sound(pos)
 			spawn_impact_decal(pos, 2.5)
 			trigger_hitstop(0.08 if (target_is_airborne or target_is_staggered) else 0.06)
+			break # Single-Target: stop processing additional targets in this attack!
+
+		if hit_targets.size() > 0:
+			break # Single-Target: stop swing loop after landing a hit!
 
 		var frame_tween = create_tween()
 		frame_tween.tween_interval(0.01)
@@ -379,6 +443,97 @@ func spawn_impact_decal(pos: Vector3, size: float = 2.0):
 		t.tween_property(decal, "modulate:a", 0.0, 2.0)
 		t.tween_callback(decal.queue_free)
 
+# --- FALL SMASH (PLUNGING SLAM ATTACK) ---
+func trigger_fall_smash():
+	is_fall_smashing = true
+	shake_camera(0.12, 0.08)
+
+func execute_ground_impact_smash():
+	is_fall_smashing = false
+	is_attacking = true # Lock movement during landing recovery window
+	
+	var total_fall = max(0.0, peak_air_y - global_position.y)
+	peak_air_y = global_position.y
+	
+	# Scale payload with fall height
+	var height_bonus = max(0.0, total_fall - FALL_SMASH_MIN_HEIGHT)
+	var shockwave_radius = clamp(5.0 + height_bonus * 0.5, 5.0, 9.5)
+	var knock_force = clamp(50.0 + height_bonus * 5.0, 50.0, 90.0)
+	var damage_val = int(clamp(50.0 + height_bonus * 2.5, 50.0, 80.0))
+	var stagger_val = clamp(28.0 + height_bonus * 2.0, 28.0, 35.0)
+	
+	# Find all enemies in radial shockwave area around landing point
+	var hit_count = 0
+	var space_state = get_world_3d().direct_space_state
+	var query = PhysicsShapeQueryParameters3D.new()
+	var sphere = SphereShape3D.new()
+	sphere.radius = shockwave_radius
+	query.shape = sphere
+	query.transform = Transform3D(Basis(), global_position)
+	query.collide_with_areas = true
+	query.collide_with_bodies = true
+	
+	var results = space_state.intersect_shape(query, 64)
+	var hit_nodes = []
+	for res in results:
+		var collider = res.get("collider")
+		if not collider: continue
+		var enemy_node = collider.get_parent() if collider is HurtboxComponent else collider
+		if not enemy_node or enemy_node in hit_nodes or enemy_node == self: continue
+		
+		# Check if target is an enemy
+		var is_enemy = false
+		if collider is HurtboxComponent and collider.team != "player":
+			is_enemy = true
+		elif enemy_node and (enemy_node.is_in_group("enemy") or enemy_node.has_method("apply_stun")):
+			is_enemy = true
+			
+		if is_enemy:
+			hit_nodes.append(enemy_node)
+			var hurtbox: HurtboxComponent = null
+			if collider is HurtboxComponent:
+				hurtbox = collider
+			else:
+				hurtbox = enemy_node.find_child("*Hurtbox*", true, false) as HurtboxComponent
+				if not hurtbox:
+					for child in enemy_node.get_children():
+						if child is HurtboxComponent:
+							hurtbox = child
+							break
+			
+			var enemy_pos = collider.global_position if "global_position" in collider else enemy_node.global_position
+			var out_dir = (enemy_pos - global_position)
+			out_dir.y = 0.0
+			if out_dir.length() < 0.1:
+				out_dir = -transform.basis.z
+				out_dir.y = 0.0
+			out_dir = out_dir.normalized()
+			
+			var knock_vec = Vector3(out_dir.x * knock_force, 8.0, out_dir.z * knock_force)
+			
+			if hurtbox:
+				hurtbox.take_hit(damage_val, knock_vec, self, stagger_val)
+			elif enemy_node.has_method("_on_hit_received"):
+				enemy_node._on_hit_received(damage_val, knock_vec, self, stagger_val)
+				
+			if enemy_node.has_method("apply_stun"):
+				enemy_node.apply_stun(0.6)
+				
+			AudioManager.spawn_damage_number(damage_val, enemy_pos, "fall_smash")
+			hit_count += 1
+
+	# Impact Juice & Effects
+	spawn_impact_decal(global_position, shockwave_radius * 1.6)
+	AudioManager.play_hit_sound(global_position)
+	shake_camera(0.35, 0.25)
+	trigger_hitstop(0.12)
+	
+	# Landing Recovery Window (Risk & Commitment)
+	var recovery = create_tween()
+	recovery.tween_interval(0.22)
+	await recovery.finished
+	is_attacking = false
+
 func attack():
 	is_attacking = true
 	attack_queued = false
@@ -391,22 +546,23 @@ func attack():
 	# Active swing window
 	while timer < swing_duration:
 		timer += get_process_delta_time()
-		var targets = []
+		var candidate_areas = []
 		for area in attack_hitbox.get_overlapping_areas():
 			if area is HurtboxComponent:
 				if area.get_parent() == self or area == hurtbox_component or area.team == "player":
 					continue
-				targets.append(area)
+				candidate_areas.append(area)
 		
-		for target in targets:
-			if target in hit_targets:
-				continue
+		var target = get_best_target(candidate_areas, hit_targets)
+		if target != null:
 			hit_targets.append(target)
 			if target is HurtboxComponent and target.get_parent() != null:
 				hit_targets.append(target.get_parent())
 			
-			var current_speed = velocity.length()
-			var speed_ratio = current_speed / SPEED
+			# Measure strictly 2D horizontal speed (XZ plane) for Kinetic momentum!
+			var horiz_velocity = Vector3(velocity.x, 0.0, velocity.z)
+			var current_horiz_speed = horiz_velocity.length()
+			var speed_ratio = current_horiz_speed / SPEED
 			var is_falling = not is_on_floor() and velocity.y < 0
 
 			# Target states
@@ -423,7 +579,7 @@ func attack():
 				target_is_staggered = true
 
 			# 1. HP Damage Multiplier (Capped for speed so fast hits don't deal insane HP damage)
-			var damage_mult = clamp(speed_ratio, 1.0, 1.35)
+			var damage_mult = clamp(speed_ratio, 1.0, 1.6)
 			if is_falling:
 				damage_mult *= 1.35
 			if target_is_airborne:
@@ -445,22 +601,23 @@ func attack():
 			elif is_falling:
 				strike_type = "crit"
 
-			# 3. Decoupled Stagger & Knockback (HIGH SPEED = HUGE KNOCKBACK & STAGGER!)
-			var final_stagger = 15.0
+			# 3. Decoupled Stagger & Knockback (HIGH SPEED = GRADIENT STAGGER, CAPPED PER HIT)
+			var raw_stagger = 12.0
 			if target_is_airborne:
-				final_stagger = 25.0
+				raw_stagger = 15.0
 			if is_kinetic_hit:
-				final_stagger = max(final_stagger, 35.0 * speed_ratio) # High-speed momentum transfers into heavy stagger!
+				raw_stagger = 16.0 * speed_ratio # Formula output before single-hit cap
+
+			# Single-hit stagger cap (max 35.0, capped to 34% stagger_max in enemy.gd so 3 max hits always stagger)
+			var final_stagger = clamp(raw_stagger, 10.0, 35.0)
 
 			# High speed momentum produces massive horizontal blast force!
-			var knock_force = clamp(35.0 * (speed_ratio * 2.0 if is_kinetic_hit else speed_ratio), 25.0, 100.0)
+			var knock_force = clamp(35.0 * (speed_ratio * 2.0 if is_kinetic_hit else speed_ratio), 25.0, 90.0)
 			var knock_dir = -transform.basis.z.normalized()
 			
 			var up_pop = 5.0
 			if target_is_staggered:
 				up_pop = 8.5
-			elif target_is_airborne:
-				up_pop = 7.5
 			elif is_kinetic_hit:
 				up_pop = 8.0 # High-speed kinetic hits pop enemies up & back!
 			elif strike_type == "crit":
@@ -473,8 +630,8 @@ func attack():
 				target.take_hit(final_damage, knock_vec, self, final_stagger)
 			
 			if target_node and target_node.has_method("apply_stun"):
-				if strike_type in ["kinetic", "crit", "air_juggle"] or is_kinetic_hit:
-					target_node.apply_stun(0.4)
+				var stun_dur = 0.8 if target_is_staggered else 0.4
+				target_node.apply_stun(stun_dur)
 			
 			var pos = target.global_position if "global_position" in target else global_position
 			AudioManager.spawn_damage_number(final_damage, pos, strike_type)
@@ -488,6 +645,11 @@ func attack():
 				trigger_hitstop(0.08)
 			else:
 				trigger_hitstop(0.04)
+
+			break # Single-Target: stop processing additional targets in this swing!
+
+		if hit_targets.size() > 0:
+			break # Single-Target: stop swing loop after landing a hit!
 
 		var frame_tween = create_tween()
 		frame_tween.tween_interval(0.01)

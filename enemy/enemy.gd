@@ -227,13 +227,22 @@ func hide_attack_indicator() -> void:
 		attack_indicator.visible = false
 
 func take_stagger_damage(amount: float, attacker: Node = null) -> void:
-	if is_staggered or is_dead:
+	if is_dead:
 		return
 		
-	var actual_amount = amount / stagger_resistance
+	if is_staggered:
+		apply_stun(0.8) # Hitting an already staggered enemy applies stun extension!
+		return
+
+	# Cap per-hit stagger contribution to at most 34% of stagger_max (ensures exactly 3 max hits trigger a stagger break)
+	var max_per_hit = min(amount, stagger_max * 0.34)
+	var actual_amount = max_per_hit / stagger_resistance
 	stagger = min(stagger_max, stagger + actual_amount)
 	time_since_last_stagger_hit = 0.0
 	_update_stagger_bar()
+	
+	# Apply micro-stun on stagger hits to guarantee attack interrupt!
+	apply_stun(0.4)
 	
 	if stagger >= stagger_max:
 		break_stagger(attacker)
@@ -252,7 +261,7 @@ func break_stagger(_attacker: Node = null) -> void:
 	
 	show_stagger_indicator()
 	
-	# Apply stun duration & golden/amber break glow
+	# Apply 3.0s stun duration & golden/amber break glow
 	apply_stun(stagger_break_duration)
 	
 	if not is_inside_tree(): return
@@ -310,6 +319,8 @@ func hide_stagger_indicator() -> void:
 	if stagger_indicator:
 		stagger_indicator.visible = false
 
+var _stun_timer_id: int = 0
+
 func apply_stun(duration: float) -> void:
 	if is_dead: return
 	if is_boss and duration < 0.5: return # Bosses ignore short micro-stuns
@@ -331,23 +342,27 @@ func apply_stun(duration: float) -> void:
 	# 3. TURN ON GOLDEN STUN GLOW
 	_set_stun_glow(true)
 
-	# 4. Wait for stun duration
+	# 4. Track timer ID to prevent rapid hits from prematurely clearing stun state
+	_stun_timer_id += 1
+	var current_id = _stun_timer_id
 	await get_tree().create_timer(duration).timeout
 	
-	# 5. TURN OFF GOLDEN STUN GLOW
-	_set_stun_glow(false)
-	is_stunned = false
+	# 5. Only clear stun if no newer stun timer started and not in full stagger break
+	if _stun_timer_id == current_id and not is_staggered:
+		_set_stun_glow(false)
+		is_stunned = false
 
 # Golden Emission Material Overlay
 func _set_stun_glow(enabled: bool) -> void:
 	var meshes = find_children("*", "MeshInstance3D")
 	if enabled:
 		var stun_mat = StandardMaterial3D.new()
-		stun_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		stun_mat.albedo_color = Color(1.0, 0.8, 0.2) # Gold Tint
+		stun_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		stun_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		stun_mat.albedo_color = Color(1.0, 0.75, 0.2, 0.35) # Soft golden overlay
 		stun_mat.emission_enabled = true
-		stun_mat.emission = Color(1.0, 0.7, 0.0)     # Golden Glow
-		stun_mat.emission_energy_multiplier = 2.5    # Bright & readable
+		stun_mat.emission = Color(0.8, 0.5, 0.1)     # Warm amber glow
+		stun_mat.emission_energy_multiplier = 0.4    # Soft, non-blinding highlight
 		
 		for mesh in meshes:
 			if is_instance_valid(mesh):
@@ -472,8 +487,12 @@ func attack_player():
 	if not is_inside_tree() or is_dead or is_stunned: return
 	
 	# PHASE 3: IMPACT! (Activate HitboxComponent collision during active strike window)
+	if hitbox_component and hitbox_component.has_method("reset_hit_targets"):
+		hitbox_component.reset_hit_targets()
 	if hitbox_collision:
 		hitbox_collision.disabled = false
+	if hitbox_component and hitbox_component.has_method("check_overlapping_hits"):
+		hitbox_component.check_overlapping_hits()
 
 	if not is_inside_tree(): return
 	await get_tree().create_timer(0.25).timeout

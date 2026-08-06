@@ -108,6 +108,10 @@ func spawn_damage_number(amount: int, hit_pos: Vector3, strike_type: String = "n
 		label.text = "CRIT! " + str(amount)
 		label.font_size = 68
 		label.modulate = Color(1.0, 0.85, 0.1) # Golden Yellow
+	elif strike_type == "fall_smash":
+		label.text = "FALL SMASH! " + str(amount)
+		label.font_size = 80
+		label.modulate = Color(0.9, 0.2, 1.0) # Vibrant Purple / Magenta Shockwave
 	else:
 		label.text = "-" + str(amount)
 		label.font_size = 48
@@ -119,7 +123,7 @@ func spawn_damage_number(amount: int, hit_pos: Vector3, strike_type: String = "n
 	get_tree().current_scene.add_child(label)
 	label.global_position = hit_pos + Vector3(randf_range(-0.3, 0.3), 1.2, randf_range(-0.3, 0.3))
 
-	var float_height = 1.8 if strike_type in ["stagger_break", "stagger_crit", "air_juggle", "kinetic"] else 1.0
+	var float_height = 1.8 if strike_type in ["stagger_break", "stagger_crit", "air_juggle", "kinetic", "fall_smash"] else 1.0
 	var tween = label.create_tween().set_parallel(true)
 	tween.tween_property(label, "global_position:y", label.global_position.y + float_height, 0.6)
 	tween.tween_property(label, "modulate:a", 0.0, 0.6)
