@@ -268,6 +268,8 @@ func break_stagger(_attacker: Node = null) -> void:
 	await get_tree().create_timer(stagger_break_duration).timeout
 	
 	is_staggered = false
+	is_stunned = false
+	_set_stun_glow(false)
 	hide_stagger_indicator()
 
 func _update_stagger_bar() -> void:
@@ -339,8 +341,9 @@ func apply_stun(duration: float) -> void:
 		if anim_player.has_animation("Rig_Medium_General/Hit_A"):
 			anim_player.play("Rig_Medium_General/Hit_A")
 			
-	# 3. TURN ON GOLDEN STUN GLOW
-	_set_stun_glow(true)
+	# 3. TURN ON GOLDEN STUN GLOW (Only during full Stagger Break / heavy stuns)
+	if is_staggered or duration >= 1.0:
+		_set_stun_glow(true)
 
 	# 4. Track timer ID to prevent rapid hits from prematurely clearing stun state
 	_stun_timer_id += 1

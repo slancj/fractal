@@ -88,6 +88,16 @@ offset_top = 30.0
 offset_right = 330.0
 offset_bottom = 60.0
 
+[node name="MomentumBar" type="ProgressBar" parent="HUD" unique_id=987123456]
+offset_left = 30.0
+offset_top = 66.0
+offset_right = 330.0
+offset_bottom = 82.0
+max_value = 1.0
+step = 0.001
+show_percentage = false
+
+
 [node name="Crosshair" type="ColorRect" parent="HUD" unique_id=839142633]
 anchors_preset = 8
 anchor_left = 0.5

@@ -50,6 +50,12 @@ var peak_air_y: float = 0.0
 var is_fall_smashing: bool = false
 const FALL_SMASH_MIN_HEIGHT: float = 2.8
 
+# --- MOMENTUM METER ---
+var momentum_meter: float = 0.0  # 0.0 to 1.0
+var momentum_decay_rate: float = 0.5  # per second, after grace period
+var momentum_decay_grace: float = 0.3  # seconds of no-feed before decay starts
+var time_since_momentum_feed: float = 0.0
+
 var shake_tween: Tween = null
 var hit_knockback: Vector3 = Vector3.ZERO
 var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -58,10 +64,16 @@ var gravity = ProjectSettings.get_setting("physics/3d/default_gravity")
 @onready var attack_hitbox = $AttackHitbox
 @onready var hitbox_collision = $AttackHitbox/CollisionShape3D
 @onready var health_bar = $HUD/HealthBar
+@onready var momentum_bar = get_node_or_null("HUD/MomentumBar")
 @onready var damage_overlay = $HUD/DamageOverlay
 @onready var fps_label = get_node_or_null("HUD/FPSLabel")
 @onready var health_component: HealthComponent = get_node_or_null("HealthComponent")
 @onready var hurtbox_component: HurtboxComponent = get_node_or_null("HurtboxComponent")
+
+func add_momentum(amount: float) -> void:
+	momentum_meter = clamp(momentum_meter + amount, 0.0, 1.0)
+	time_since_momentum_feed = 0.0
+
 
 func _ready():
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -79,6 +91,11 @@ func _ready():
 		
 	health_bar.max_value = max_health
 	health_bar.value = health
+
+	if momentum_bar:
+		momentum_bar.max_value = 1.0
+		momentum_bar.value = momentum_meter
+
 
 func _process(_delta):
 	if fps_label:
@@ -140,6 +157,7 @@ func _on_hit_received(damage_amount: float, knockback_vec: Vector3, attacker: No
 			print("BLOCKED! Reduced damage taken.")
 	else:
 		# UNBLOCKED HIT
+		momentum_meter *= 0.5 # 50% momentum loss on taking an unblocked hit
 		if knockback_vec != Vector3.ZERO:
 			hit_knockback = Vector3(knockback_vec.x, 0.0, knockback_vec.z)
 			velocity.x = knockback_vec.x
@@ -201,6 +219,14 @@ func _unhandled_input(event):
 		GameManager.restart_game()
 
 func _physics_process(delta):
+	# --- MOMENTUM DECAY LOGIC & HUD UPDATE ---
+	time_since_momentum_feed += delta
+	if time_since_momentum_feed > momentum_decay_grace:
+		momentum_meter = max(0.0, momentum_meter - momentum_decay_rate * delta)
+
+	if momentum_bar:
+		momentum_bar.value = momentum_meter
+
 	# Auto-die if player falls lower than void_y below arena
 	if global_position.y < void_y:
 		die()
@@ -455,12 +481,17 @@ func execute_ground_impact_smash():
 	var total_fall = max(0.0, peak_air_y - global_position.y)
 	peak_air_y = global_position.y
 	
-	# Scale payload with fall height
+	# Scale payload with fall height and banked momentum meter
 	var height_bonus = max(0.0, total_fall - FALL_SMASH_MIN_HEIGHT)
 	var shockwave_radius = clamp(5.0 + height_bonus * 0.5, 5.0, 9.5)
 	var knock_force = clamp(50.0 + height_bonus * 5.0, 50.0, 90.0)
-	var damage_val = int(clamp(50.0 + height_bonus * 2.5, 50.0, 80.0))
-	var stagger_val = clamp(28.0 + height_bonus * 2.0, 28.0, 35.0)
+	
+	var momentum_mult = 1.0 + momentum_meter * 0.15
+	var damage_val = int(clamp(50.0 + height_bonus * 2.5, 50.0, 80.0) * momentum_mult)
+	var stagger_val = clamp(28.0 + height_bonus * 2.0, 28.0, 35.0) * momentum_mult
+	
+	# Fall Smash landing feeds +0.40 momentum
+	add_momentum(0.40)
 	
 	# Find all enemies in radial shockwave area around landing point
 	var hit_count = 0
@@ -578,8 +609,9 @@ func attack():
 			if target_node and "is_staggered" in target_node and target_node.is_staggered:
 				target_is_staggered = true
 
-			# 1. HP Damage Multiplier (Capped for speed so fast hits don't deal insane HP damage)
-			var damage_mult = clamp(speed_ratio, 1.0, 1.6)
+			# 1. HP Damage Multiplier (Effective ratio factors in banked momentum meter ceiling)
+			var effective_ratio = max(speed_ratio, 1.0 + momentum_meter * 0.6)
+			var damage_mult = clamp(effective_ratio, 1.0, 1.6)
 			if is_falling:
 				damage_mult *= 1.35
 			if target_is_airborne:
@@ -600,6 +632,12 @@ func attack():
 				strike_type = "kinetic"
 			elif is_falling:
 				strike_type = "crit"
+
+			# Feed momentum on hit (+0.50 for Kinetic Strike connect, +0.05 for Basic Combo hit)
+			if is_kinetic_hit:
+				add_momentum(0.50)
+			else:
+				add_momentum(0.05)
 
 			# 3. Decoupled Stagger & Knockback (HIGH SPEED = GRADIENT STAGGER, CAPPED PER HIT)
 			var raw_stagger = 12.0
@@ -705,6 +743,7 @@ func trigger_dodge(input_dir: Vector2):
 	is_dodging = true
 	is_invincible = true
 	dodge_cooldown = true
+	add_momentum(0.15) # WASD Dodge Roll feeds +0.15 momentum
 	
 	var dodge_dir = Vector3.ZERO
 	if input_dir != Vector2.ZERO:
@@ -733,6 +772,7 @@ func trigger_dodge(input_dir: Vector2):
 func camera_forward_lunge():
 	is_lunging = true
 	lunge_cooldown = true
+	add_momentum(0.30) # 3D Rocket Lunge feeds +0.30 momentum
 	
 	var forward_3d = -camera.global_transform.basis.z.normalized()
 	
